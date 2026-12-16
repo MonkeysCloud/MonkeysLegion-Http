@@ -11,6 +11,6 @@
     "logs": {
         "text": "build/infection.log"
     },
-    "minMsi": 69,
-    "minCoveredMsi": 69
+    "minMsi": 70,
+    "minCoveredMsi": 70
 }

@@ -31,7 +31,7 @@ final class CspMiddleware implements MiddlewareInterface
 
     /**
      * @param array<string, string> $directives CSP directives.
-     *   Use {nonce} placeholder in script-src/style-src for per-request nonce.
+     *   Use 'nonce-{nonce}' in script-src/style-src for a per-request nonce source.
      * @param bool                  $reportOnly Use Report-Only header instead of enforcing.
      * @param NonceGenerator|null   $nonceGenerator Inject for testing.
      */
@@ -81,7 +81,7 @@ final class CspMiddleware implements MiddlewareInterface
      */
     private static function defaultDirectives(): array
     {
-        $nonceSrc = self::SELF . ' ' . self::NONCE_PLACEHOLDER;
+        $nonceSrc = self::SELF . " 'nonce-" . self::NONCE_PLACEHOLDER . "'";
 
         return [
             'default-src'         => self::SELF,

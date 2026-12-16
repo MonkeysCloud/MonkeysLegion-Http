@@ -14,7 +14,9 @@ final class CspMiddlewareTest extends TestCase
 {
     private function makeRequest(): \Psr\Http\Message\ServerRequestInterface
     {
-        return new \MonkeysLegion\Http\Message\ServerRequest('GET', '/test');
+        return new \MonkeysLegion\Http\Message\ServerRequest(
+            method: 'GET', uri: new \MonkeysLegion\Http\Message\Uri('/test'), body: Stream::empty(),
+        );
     }
 
     private function makeHandler(): \Psr\Http\Server\RequestHandlerInterface
@@ -71,9 +73,8 @@ final class CspMiddlewareTest extends TestCase
     #[Test]
     public function stores_nonce_on_request_attribute(): void
     {
-        $capturedRequest = null;
-        $handler = new readonly class($capturedRequest) implements \Psr\Http\Server\RequestHandlerInterface {
-            public function __construct(private mixed &$captured) {}
+        $handler = new class implements \Psr\Http\Server\RequestHandlerInterface {
+            public ?\Psr\Http\Message\ServerRequestInterface $captured = null;
 
             public function handle(\Psr\Http\Message\ServerRequestInterface $request): \Psr\Http\Message\ResponseInterface
             {
@@ -86,9 +87,8 @@ final class CspMiddlewareTest extends TestCase
         $mw->process($this->makeRequest(), $handler);
 
         self::assertNotNull($handler->captured ?? null);
-        // @phpstan-ignore-next-line
         $nonce = $handler->captured->getAttribute('csp_nonce');
-        self::assertNotNull($nonce);
+        self::assertIsString($nonce);
         self::assertSame(64, strlen($nonce), 'Nonce should be 64 hex chars (32 bytes)');
     }
 
@@ -106,7 +106,7 @@ final class CspMiddlewareTest extends TestCase
     #[Test]
     public function nonce_placeholder_is_replaced_in_header(): void
     {
-        $mw = new CspMiddleware(directives: ['script-src' => "'self' {nonce}"]);
+        $mw = new CspMiddleware(directives: ['script-src' => "'self' 'nonce-{nonce}'"]);
 
         $response = $mw->process($this->makeRequest(), $this->makeHandler());
 
