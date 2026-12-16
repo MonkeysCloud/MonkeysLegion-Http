@@ -22,26 +22,34 @@ use Psr\Http\Server\RequestHandlerInterface;
  */
 final class MiddlewareDispatcher implements RequestHandlerInterface
 {
-    private int $cursor = 0;
+    private readonly RequestHandlerInterface $pipeline;
 
     /**
      * @param list<MiddlewareInterface>   $middlewareStack
      */
     public function __construct(
-        private readonly array                   $middlewareStack,
-        private readonly RequestHandlerInterface $finalHandler,
+        array $middlewareStack,
+        RequestHandlerInterface $finalHandler,
     ) {
+        $next = $finalHandler;
+        foreach (\array_reverse($middlewareStack) as $middleware) {
+            $next = new readonly class ($middleware, $next) implements RequestHandlerInterface {
+                public function __construct(
+                    private MiddlewareInterface $middleware,
+                    private RequestHandlerInterface $next,
+                ) {}
+
+                public function handle(ServerRequestInterface $request): ResponseInterface
+                {
+                    return $this->middleware->process($request, $this->next);
+                }
+            };
+        }
+        $this->pipeline = $next;
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        if (!isset($this->middlewareStack[$this->cursor])) {
-            return $this->finalHandler->handle($request);
-        }
-
-        $middleware = $this->middlewareStack[$this->cursor];
-        $this->cursor++;
-
-        return $middleware->process($request, $this);
+        return $this->pipeline->handle($request);
     }
 }

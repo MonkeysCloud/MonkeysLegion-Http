@@ -965,9 +965,11 @@ final class HttpV2Test extends TestCase
             new EchoHandler(),
         );
 
-        $response = $dispatcher->handle($this->makeRequest('GET', '/'));
-        $this->assertTrue($response->hasHeader('Server-Timing'));
-        $this->assertTrue($response->hasHeader('X-Request-Id'));
+        foreach (['/first', '/second'] as $path) {
+            $response = $dispatcher->handle($this->makeRequest('GET', $path));
+            $this->assertTrue($response->hasHeader('Server-Timing'));
+            $this->assertTrue($response->hasHeader('X-Request-Id'));
+        }
     }
 
     // ── HttpFactory Tests ──────────────────────────────────────
