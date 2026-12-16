@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Message;
 
+use MonkeysLegion\Http\Security\ClientIpResolver;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamInterface;
 use Psr\Http\Message\UriInterface;
@@ -17,7 +18,7 @@ use Psr\Http\Message\UriInterface;
  *  • Removed GetterHook __call() magic — Zero Magic principle
  *  • input() — type-safe parsed body access with dot-notation
  *  • bearerToken() — extract Authorization Bearer value
- *  • ip() — client IP from server params
+ *  • ip() — canonical client IP
  *  • userAgent() — shorthand for User-Agent header
  *  • fingerprint() — SHA-256 hash for request dedup/caching
  *  • isJson() / isSecure() / isAjax() — inspection helpers
@@ -186,11 +187,12 @@ final class ServerRequest implements ServerRequestInterface
     }
 
     /**
-     * Get the client IP address.
+     * Get the canonical client IP (or the legacy display sentinel if unknown).
+     * Use ClientIpResolver::fromRequest() for security decisions.
      */
     public function ip(): string
     {
-        return self::stringify($this->serverParams['REMOTE_ADDR'] ?? '0.0.0.0');
+        return ClientIpResolver::fromRequest($this) ?? '0.0.0.0';
     }
 
     /**

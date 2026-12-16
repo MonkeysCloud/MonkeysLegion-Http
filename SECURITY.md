@@ -70,11 +70,19 @@ $limiter = new RateLimitMiddleware(cache: $redisPsr16Adapter, limit: 100, window
 
 ### Trusted proxies
 
-Only mark proxies you control as trusted. An attacker can spoof `X-Forwarded-For` otherwise:
+Forwarded IP resolution is disabled by default, even if a proxy list is configured. Enable it only when `REMOTE_ADDR` identifies the actual connection peer and every trusted proxy appends its immediate peer to `X-Forwarded-For` (or the ingress overwrites the chain with its peer). Limit trust to proxy addresses under your control; do not trust whole client networks. Register the resolver middleware before IP filtering and rate limiting. Never populate its `client_ip` attribute from unverified input.
 
 ```php
-$proxy = new TrustedProxyMiddleware(trustedProxies: ['10.0.0.0/8', '203.0.113.5']);
+use MonkeysLegion\Http\Middleware\TrustedProxyMiddleware;
+use MonkeysLegion\Http\Security\TrustedHeader;
+
+$proxy = new TrustedProxyMiddleware(
+    trustedProxies: ['192.0.2.10', '2001:db8:1::/64'],
+    trustedHeader: TrustedHeader::XForwardedFor,
+);
 ```
+
+See [Trusted client IP and cookies](README.md#trusted-client-ip) for migration and handling unknown addresses.
 
 ### Credential management
 

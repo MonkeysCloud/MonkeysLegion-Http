@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
 
+use MonkeysLegion\Http\Security\ClientIpResolver;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
@@ -106,11 +107,8 @@ final class RateLimitMiddleware implements MiddlewareInterface
             return [$this->keyPrefix . 'uid:' . (\is_scalar($uid) ? (string) $uid : ''), 'uid'];
         }
 
-        $ip = $request->getAttribute('client_ip')
-            ?? $request->getServerParams()['REMOTE_ADDR']
-            ?? '0.0.0.0';
-
-        return [$this->keyPrefix . 'ip:' . (\is_scalar($ip) ? (string) $ip : ''), 'ip'];
+        $ip = ClientIpResolver::fromRequest($request) ?? 'unknown';
+        return [$this->keyPrefix . 'ip:' . $ip, 'ip'];
     }
 
     // ── Cache Path ─────────────────────────────────────────────

@@ -168,6 +168,42 @@ $limiter = new RateLimitMiddleware(
 // $request = $request->withAttribute('rate_limit', ['limit' => 10, 'window' => 60]);
 ```
 
+### Trusted client IP
+
+By default, client IP resolution uses only `REMOTE_ADDR`. If your controlled proxies append their immediate peer to `X-Forwarded-For`, configure the middleware explicitly:
+
+```php
+use MonkeysLegion\Http\Middleware\TrustedProxyMiddleware;
+use MonkeysLegion\Http\Security\TrustedHeader;
+
+$proxy = new TrustedProxyMiddleware(
+    trustedProxies: ['192.0.2.10', '2001:db8:1::/64'],
+    trustedHeader: TrustedHeader::XForwardedFor,
+);
+```
+
+- Run this middleware before `IpFilterMiddleware` and `RateLimitMiddleware`. Merely configuring `trustedProxies` no longer enables `X-Forwarded-For`. Installations that intentionally relied on the old behavior must opt in. `Forwarded`, `X-Real-IP`, and vendor headers are not used.
+- The resolver walks the chain from right to left, stopping at the first untrusted IP. If every hop is trusted, it returns the leftmost hop. Missing selected headers use the transport peer; a malformed hop in the inspected suffix or a chain over 8 KiB gives an unknown result instead. Configure ingress to reject or sanitize unexpected forwarding metadata; a trusted proxy address is not a client identity.
+- The canonical attribute is `client_ip` (a configured `attributeName` is an additional alias). `MonkeysLegion\Http\Security\ClientIpResolver::fromRequest($request)` returns a normalized address or `null`. Only trusted middleware should set the attribute. `ServerRequest::ip()` uses the same result but retains `'0.0.0.0'` for display when unknown. With any filter rules configured, unknown addresses are denied. The anonymous limiter puts unknown addresses in one bucket.
+- IPv4-mapped IPv6 addresses normalize to IPv4; trust and access rules match their IPv4 equivalents. Mapped CIDRs must use `/96`–`/128`. Invalid addresses or CIDRs in configuration now throw `InvalidArgumentException` on construction.
+
+### Response cookies
+
+`Cookie` validates outbound attributes and defaults to host-only, `Path=/`, `Secure`, `HttpOnly`, and `SameSite=Lax`. It does not encode or decode values: supply a cookie-safe representation such as base64url for opaque bytes. `SameSite::None` requires `Secure`; `__Secure-`, `__Host-`, `__Http-`, and `__Host-Http-` prefix rules are enforced. Use a `Domain` only when needed: the cookie object checks syntax, not public suffixes or whether a domain matches the response host.
+
+```php
+use MonkeysLegion\Http\Cookie\Cookie;
+use MonkeysLegion\Http\Cookie\CookieJar;
+
+$cookie = new Cookie(name: '__Host-preference', value: 'dark');
+$response = new CookieJar()->withCookie($cookie)->applyTo($response);
+
+// To delete on a later response, retain the same path, domain, and flags:
+$response = new CookieJar()->withCookie($cookie->expired())->applyTo($response);
+```
+
+Build a fresh jar for each response and apply it once. Within a jar, a later cookie with the same name, domain, and path replaces the earlier one. Applying appends separate `Set-Cookie` values and preserves headers already on the response. The jar does not read request cookies, track browser state, sign values, or encrypt them. `CsrfMiddleware` uses the jar for its outbound cookie, retaining `SameSite=Strict` and its `secureCookie` option. It treats cookie values that are not lowercase hex of the configured length as missing. This changes cookie handling, not the underlying double-submit CSRF scheme.
+
 ### Security Headers
 
 ```php

@@ -9,6 +9,7 @@ use MonkeysLegion\Http\Message\ServerRequest;
 use MonkeysLegion\Http\Message\Stream;
 use MonkeysLegion\Http\Message\Uri;
 use MonkeysLegion\Http\Middleware\TrustedProxyMiddleware;
+use MonkeysLegion\Http\Security\TrustedHeader;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -22,7 +23,7 @@ final class IpCaptureHandler implements RequestHandlerInterface
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         $ip = $request->getAttribute('client_ip');
-        $this->resolvedIp = \is_scalar($ip) ? (string) $ip : null;
+        $this->resolvedIp = \is_string($ip) ? $ip : null;
         return Response::json(['ok' => true]);
     }
 }
@@ -47,11 +48,12 @@ final class TrustedProxyMiddlewareTest extends TestCase
     /**
      * @param list<string> $trusted
      */
-    private function resolve(ServerRequest $request, array $trusted = ['127.0.0.1']): string
+    private function resolve(ServerRequest $request, array $trusted = ['127.0.0.1']): ?string
     {
         $handler = new IpCaptureHandler();
-        new TrustedProxyMiddleware(trustedProxies: $trusted)->process($request, $handler);
-        return (string) $handler->resolvedIp;
+        new TrustedProxyMiddleware(trustedProxies: $trusted, trustedHeader: TrustedHeader::XForwardedFor)
+            ->process($request, $handler);
+        return $handler->resolvedIp;
     }
 
     #[Test]
@@ -88,10 +90,10 @@ final class TrustedProxyMiddlewareTest extends TestCase
     }
 
     #[Test]
-    public function falls_back_to_remote_addr_for_invalid_forwarded_ip(): void
+    public function marks_invalid_forwarded_ip_unknown(): void
     {
         $request = $this->request('127.0.0.1', ['X-Forwarded-For' => 'not-an-ip']);
-        $this->assertSame('127.0.0.1', $this->resolve($request));
+        $this->assertNull($this->resolve($request));
     }
 
     #[Test]

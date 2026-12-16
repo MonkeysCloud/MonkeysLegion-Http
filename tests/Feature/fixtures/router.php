@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 require \dirname(__DIR__, 3) . '/vendor/autoload.php';
 
+use MonkeysLegion\Http\Cookie\Cookie;
+use MonkeysLegion\Http\Cookie\CookieJar;
 use MonkeysLegion\Http\Emitter\SapiEmitter;
 use MonkeysLegion\Http\Message\Response;
 
@@ -22,6 +24,10 @@ $response = match ($path) {
         ->withHeader('X-Custom', 'yes')
         ->withAddedHeader('X-Multi', 'a')
         ->withAddedHeader('X-Multi', 'b'),
+    '/cookies' => new CookieJar()
+        ->withCookie(new Cookie('theme', 'dark'))
+        ->withCookie(new Cookie(name: 'language', value: 'en', expires: 3600))
+        ->applyTo(Response::noContent()),
     '/large' => Response::text(\str_repeat('x', 100_000)),
     default => Response::text('Hello World'),
 };

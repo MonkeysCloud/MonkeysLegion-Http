@@ -149,6 +149,17 @@ final class EmitterFeatureTest extends TestCase
     }
 
     #[Test]
+    public function real_http_emits_cookies_as_separate_header_fields(): void
+    {
+        [, , , $raw] = $this->get('/cookies');
+
+        self::assertSame([
+            'theme=dark; Path=/; Secure; HttpOnly; SameSite=Lax',
+            'language=en; Path=/; Expires=Thu, 01 Jan 1970 01:00:00 GMT; Secure; HttpOnly; SameSite=Lax',
+        ], $raw['set-cookie'] ?? []);
+    }
+
+    #[Test]
     public function real_http_streams_large_bodies(): void
     {
         [, , $body] = $this->get('/large');
@@ -158,7 +169,7 @@ final class EmitterFeatureTest extends TestCase
     }
 
     /**
-     * @return array{string, array<string, string>, string} [statusLine, headers, body]
+     * @return array{string, array<string, string>, string, array<string, list<string>>}
      */
     private function get(string $path): array
     {
@@ -171,8 +182,7 @@ final class EmitterFeatureTest extends TestCase
         $status = '';
         /** @var array<string, list<string>> $raw */
         $raw = [];
-        /** @var list<string> $responseHeaders */
-        $responseHeaders = $http_response_header;
+        $responseHeaders = \http_get_last_response_headers() ?? [];
         foreach ($responseHeaders as $line) {
             if (\str_starts_with($line, 'HTTP/')) {
                 $status = $line;
@@ -187,7 +197,7 @@ final class EmitterFeatureTest extends TestCase
         // Join repeated headers with ", " as most servers would serialize them.
         $headers = \array_map(static fn (array $values): string => \implode(', ', $values), $raw);
 
-        return [$status, $headers, $body];
+        return [$status, $headers, $body, $raw];
     }
 
     private function findFreePort(): int

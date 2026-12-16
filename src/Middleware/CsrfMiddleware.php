@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
 
+use MonkeysLegion\Http\Cookie\Cookie;
+use MonkeysLegion\Http\Cookie\CookieJar;
+use MonkeysLegion\Http\Cookie\SameSite;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
@@ -47,6 +50,7 @@ final class CsrfMiddleware implements MiddlewareInterface
         if ($this->tokenLength < 1) {
             throw new \InvalidArgumentException('Token length must be at least 1 byte.');
         }
+        $this->cookie(''); // Validate outbound cookie configuration up front.
     }
 
     public function process(
@@ -89,8 +93,9 @@ final class CsrfMiddleware implements MiddlewareInterface
 
     private function getTokenFromCookie(ServerRequestInterface $request): ?string
     {
-        $cookies = $request->getCookieParams();
-        return $cookies[$this->cookieName] ?? null;
+        $token = $request->getCookieParams()[$this->cookieName] ?? null;
+        return \is_string($token) && \strlen($token) === 2 * $this->tokenLength
+            && \preg_match('/\A[0-9a-f]+\z/', $token) === 1 ? $token : null;
     }
 
     private function getTokenFromRequest(ServerRequestInterface $request): ?string
@@ -103,8 +108,8 @@ final class CsrfMiddleware implements MiddlewareInterface
 
         // Check parsed body
         $body = $request->getParsedBody();
-        if (\is_array($body) && isset($body[$this->fieldName])) {
-            return (string) $body[$this->fieldName];
+        if (\is_array($body) && \is_string($body[$this->fieldName] ?? null)) {
+            return $body[$this->fieldName];
         }
 
         return null;
@@ -117,18 +122,17 @@ final class CsrfMiddleware implements MiddlewareInterface
 
     private function setCookie(ResponseInterface $response, string $token): ResponseInterface
     {
-        $parts = [
-            \sprintf('%s=%s', $this->cookieName, $token),
-            'Path=/',
-            'HttpOnly',
-            'SameSite=Strict',
-        ];
+        return new CookieJar()->withCookie($this->cookie($token))->applyTo($response);
+    }
 
-        if ($this->secureCookie) {
-            $parts[] = 'Secure';
-        }
-
-        return $response->withAddedHeader('Set-Cookie', \implode('; ', $parts));
+    private function cookie(string $token): Cookie
+    {
+        return new Cookie(
+            name: $this->cookieName,
+            value: $token,
+            secure: $this->secureCookie,
+            sameSite: SameSite::Strict,
+        );
     }
 
     private function reject(): ResponseInterface

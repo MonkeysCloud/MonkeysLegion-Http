@@ -25,6 +25,7 @@ use MonkeysLegion\Http\Middleware\SecurityHeadersMiddleware;
 use MonkeysLegion\Http\Middleware\TimingMiddleware;
 use MonkeysLegion\Http\Middleware\TrustedProxyMiddleware;
 use MonkeysLegion\Http\MiddlewareDispatcher;
+use MonkeysLegion\Http\Security\TrustedHeader;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -793,7 +794,7 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function trusted_proxy_resolves_forwarded_ip(): void
     {
-        $mw = new TrustedProxyMiddleware(trustedProxies: ['127.0.0.1']);
+        $mw = new TrustedProxyMiddleware(trustedProxies: ['127.0.0.1'], trustedHeader: TrustedHeader::XForwardedFor);
         $request = new ServerRequest('GET', new Uri('/'), Stream::empty(), [], '1.1', ['REMOTE_ADDR' => '127.0.0.1'])
             ->withHeader('X-Forwarded-For', '203.0.113.50');
 
@@ -814,7 +815,7 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function trusted_proxy_ignores_untrusted(): void
     {
-        $mw = new TrustedProxyMiddleware(trustedProxies: ['127.0.0.1']);
+        $mw = new TrustedProxyMiddleware(trustedProxies: ['127.0.0.1'], trustedHeader: TrustedHeader::XForwardedFor);
         $request = new ServerRequest('GET', new Uri('/'), Stream::empty(), [], '1.1', ['REMOTE_ADDR' => '10.0.0.5'])
             ->withHeader('X-Forwarded-For', '1.2.3.4');
 
@@ -841,7 +842,19 @@ final class HttpV2Test extends TestCase
         $response = $mw->process($this->makeRequest('GET', '/'), new EchoHandler());
 
         $cookieHeader = $response->getHeaderLine('Set-Cookie');
-        $this->assertStringContains('csrf_token=', $cookieHeader);
+        $this->assertMatchesRegularExpression('/\\Acsrf_token=[a-f0-9]{64}; Path=\\/; HttpOnly; SameSite=Strict\\z/', $cookieHeader);
+    }
+
+    #[Test]
+    public function csrf_refreshes_non_string_cookie_with_secure_defaults(): void
+    {
+        $request = $this->makeRequest('GET', '/')->withCookieParams(['csrf_token' => ['unexpected']]);
+        $response = new CsrfMiddleware(tokenLength: 16)->process($request, new EchoHandler());
+
+        $this->assertMatchesRegularExpression(
+            '/\\Acsrf_token=[a-f0-9]{32}; Path=\\/; Secure; HttpOnly; SameSite=Strict\\z/',
+            $response->getHeaderLine('Set-Cookie'),
+        );
     }
 
     #[Test]
@@ -1272,7 +1285,7 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function trusted_proxy_cidr_matching(): void
     {
-        $mw = new TrustedProxyMiddleware(trustedProxies: ['10.0.0.0/8']);
+        $mw = new TrustedProxyMiddleware(trustedProxies: ['10.0.0.0/8'], trustedHeader: TrustedHeader::XForwardedFor);
         $request = $this->makeRequest('GET', '/')
             ->withHeader('X-Forwarded-For', '203.0.113.50');
 
@@ -1308,20 +1321,8 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function ip_filter_rejects_invalid_cidr(): void
     {
-        // /33 is invalid for IPv4
-        $mw = new IpFilterMiddleware(allowList: ['192.168.1.0/33']);
-        $request = new ServerRequest(
-            'GET',
-            new Uri('http://localhost/'),
-            Stream::empty(),
-            [],
-            '1.1',
-            ['REMOTE_ADDR' => '192.168.1.1'],
-        );
-
-        $response = $mw->process($request, new EchoHandler());
-        // Invalid CIDR should not match, so request is denied
-        $this->assertSame(403, $response->getStatusCode());
+        $this->expectException(\InvalidArgumentException::class);
+        new IpFilterMiddleware(allowList: ['192.168.1.0/33']);
     }
 
     // ── LoggingMiddleware response_size ────────────────────────
