@@ -55,41 +55,29 @@ final class TrustedProxyMiddlewareTest extends TestCase
     }
 
     #[Test]
-    public function resolves_x_forwarded_for_from_trusted_proxy(): void
+    public function resolves_x_forwarded_for_through_trusted_proxies(): void
     {
         $request = $this->request('127.0.0.1', ['X-Forwarded-For' => '203.0.113.50, 10.0.0.1']);
-        $this->assertSame('203.0.113.50', $this->resolve($request));
+        $this->assertSame('203.0.113.50', $this->resolve($request, ['127.0.0.1', '10.0.0.0/8']));
+        $this->assertSame('10.0.0.1', $this->resolve($request));
     }
 
     #[Test]
-    public function resolves_rfc7239_forwarded_header(): void
+    public function resolves_ipv6_from_x_forwarded_for(): void
     {
-        $request = $this->request('127.0.0.1', ['Forwarded' => 'for=203.0.113.50;proto=https']);
-        $this->assertSame('203.0.113.50', $this->resolve($request));
-    }
-
-    #[Test]
-    public function resolves_quoted_ipv6_forwarded_header(): void
-    {
-        $request = $this->request('127.0.0.1', ['Forwarded' => 'for="[2001:db8::1]:4711"']);
+        $request = $this->request('127.0.0.1', ['X-Forwarded-For' => '2001:db8::1']);
         $this->assertSame('2001:db8::1', $this->resolve($request));
     }
 
     #[Test]
-    public function resolves_x_real_ip_header(): void
-    {
-        $request = $this->request('127.0.0.1', ['X-Real-IP' => '198.51.100.7']);
-        $this->assertSame('198.51.100.7', $this->resolve($request));
-    }
-
-    #[Test]
-    public function cf_connecting_ip_takes_priority(): void
+    public function ignores_other_forwarding_headers(): void
     {
         $request = $this->request('127.0.0.1', [
             'CF-Connecting-IP' => '192.0.2.1',
-            'X-Forwarded-For'  => '203.0.113.50',
+            'X-Real-IP' => '192.0.2.2',
+            'Forwarded' => 'for=192.0.2.3',
         ]);
-        $this->assertSame('192.0.2.1', $this->resolve($request));
+        $this->assertSame('127.0.0.1', $this->resolve($request));
     }
 
     #[Test]

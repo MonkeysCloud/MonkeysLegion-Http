@@ -51,7 +51,7 @@ Set `secureCookie: true` (the default) on `CsrfMiddleware` so CSRF cookies are o
 
 ### CORS
 
-Avoid `allowCredentials: true` together with a wildcard origin. When credentials are enabled, the middleware reflects the requesting origin instead of sending `*`, which is required by the CORS specification. Prefer an explicit allow-list of origins in production:
+The middleware defaults to an empty allow-list. Combining `allowCredentials: true` with an unrestricted `'*'` origin throws `InvalidArgumentException`. Configure an explicit allow-list of trusted origins for credentialed requests:
 
 ```php
 $cors = new CorsMiddleware(
@@ -94,7 +94,7 @@ We follow a coordinated disclosure process:
 4. **Release** — new version published with fix
 5. **Public disclosure** — advisory published after release
 
-We aim to complete this process within **14 days** for critical vulnerabilities.
+We aim to release fixes within **7 days** for confirmed critical issues and **30 days** for high-severity issues.
 
 ## Recognition
 

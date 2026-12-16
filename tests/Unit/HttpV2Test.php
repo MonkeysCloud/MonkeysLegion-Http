@@ -453,7 +453,7 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function cors_allows_wildcards(): void
     {
-        $cors = new CorsMiddleware();
+        $cors = new CorsMiddleware(allowedOrigins: ['*']);
         $request = $this->makeRequest('GET', '/')->withHeader('Origin', 'http://example.com');
         $response = $cors->process($request, new EchoHandler());
 
@@ -472,18 +472,20 @@ final class HttpV2Test extends TestCase
         $this->assertSame('http://example.com', $response->getHeaderLine('Access-Control-Allow-Origin'));
         $this->assertTrue($response->hasHeader('Access-Control-Allow-Methods'));
         $this->assertTrue($response->hasHeader('Access-Control-Max-Age'));
+        $this->assertSame('Origin', $response->getHeaderLine('Vary'));
     }
 
     #[Test]
     public function cors_rejects_unknown_origin(): void
     {
-        $cors = new CorsMiddleware(allowedOrigins: ['http://allowed.com']);
+        $cors = new CorsMiddleware(allowedOrigins: ['http://allowed.com'], allowCredentials: true);
         $request = $this->makeRequest('GET', '/')
             ->withHeader('Origin', 'http://evil.com');
         $response = $cors->process($request, new EchoHandler());
 
-        // Should NOT have CORS headers applied
         $this->assertFalse($response->hasHeader('Access-Control-Allow-Origin'));
+        $this->assertFalse($response->hasHeader('Access-Control-Allow-Credentials'));
+        $this->assertSame('Origin', $response->getHeaderLine('Vary'));
     }
 
     #[Test]
@@ -540,19 +542,56 @@ final class HttpV2Test extends TestCase
     }
 
     #[Test]
-    public function cors_wildcard_with_credentials_reflects_origin(): void
+    public function cors_rejects_unrestricted_wildcard_with_credentials(): void
     {
-        $cors = new CorsMiddleware(
-            allowedOrigins: ['*'],
-            allowCredentials: true,
-        );
-        $request = $this->makeRequest('GET', '/')
-            ->withHeader('Origin', 'https://app.example.com');
-        $response = $cors->process($request, new EchoHandler());
+        $this->expectException(\InvalidArgumentException::class);
+        new CorsMiddleware(allowedOrigins: ['https://app.example.com', '*'], allowCredentials: true);
+    }
 
-        // '*' is not allowed with credentials — the specific origin is echoed instead
-        $this->assertSame('true', $response->getHeaderLine('Access-Control-Allow-Credentials'));
-        $this->assertSame('https://app.example.com', $response->getHeaderLine('Access-Control-Allow-Origin'));
+    #[Test]
+    public function cors_rejects_invalid_subdomain_pattern(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new CorsMiddleware(allowedOrigins: ['https://app.*.example.com']);
+    }
+
+    #[Test]
+    public function cors_does_not_grant_access_by_default(): void
+    {
+        $cors = new CorsMiddleware();
+        foreach (['GET', 'OPTIONS'] as $method) {
+            $request = $this->makeRequest($method, '/')->withHeader('Origin', 'https://app.example.com');
+            $response = $cors->process($request, new EchoHandler());
+
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertFalse($response->hasHeader('Access-Control-Allow-Origin'));
+            $this->assertFalse($response->hasHeader('Vary'));
+        }
+    }
+
+    #[Test]
+    public function cors_preserves_vary_fields_without_duplicating_origin(): void
+    {
+        $cors = new CorsMiddleware(allowedOrigins: ['https://app.example.com']);
+        $request = $this->makeRequest('GET', '/')->withHeader('Origin', 'https://app.example.com');
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn(
+            Response::json(['ok' => true])->withHeader('Vary', ['Accept-Encoding', 'Accept, Accept-Language']),
+            Response::json(['ok' => true])->withHeader('Vary', 'Accept-Encoding, oRiGiN'),
+            Response::json(['ok' => true])->withHeader('Vary', '*'),
+            Response::json(['ok' => true])->withHeader('Vary', 'Accept-Encoding'),
+        );
+
+        $this->assertSame(
+            ['Accept-Encoding', 'Accept, Accept-Language', 'Origin'],
+            $cors->process($request, $handler)->getHeader('Vary'),
+        );
+        $this->assertSame(['Accept-Encoding, oRiGiN'], $cors->process($request, $handler)->getHeader('Vary'));
+        $this->assertSame(['*'], $cors->process($request, $handler)->getHeader('Vary'));
+        $this->assertSame(
+            ['Accept-Encoding', 'Origin'],
+            $cors->process($request->withoutHeader('Origin'), $handler)->getHeader('Vary'),
+        );
     }
 
     // ── SecurityHeaders Middleware ──────────────────────────────

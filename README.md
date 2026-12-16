@@ -124,8 +124,11 @@ $paginated = (new JsonResponse($items))
 ```php
 use MonkeysLegion\Http\Middleware\CorsMiddleware;
 
-// Allow every origin (no credentials) → Access-Control-Allow-Origin: *
+// No cross-origin access by default
 $cors = new CorsMiddleware();
+
+// Explicitly allow every origin (no credentials) → Access-Control-Allow-Origin: *
+$cors = new CorsMiddleware(allowedOrigins: ['*']);
 
 // Allow specific origins
 $cors = new CorsMiddleware(allowedOrigins: ['https://app.example.com']);
@@ -147,9 +150,8 @@ $cors = new CorsMiddleware(
 );
 ```
 
-> ⚠️ Per the CORS specification, `Access-Control-Allow-Origin: *` cannot be combined
-> with credentials. When `allowCredentials` is `true`, the middleware echoes the
-> requesting origin instead.
+> The constructor rejects `'*'` anywhere in the allow-list when `allowCredentials`
+> is `true`. Configure trusted origins explicitly for credentialed requests.
 
 ### Rate Limiter
 

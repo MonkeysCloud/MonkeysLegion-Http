@@ -14,8 +14,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  *
  * Resolves the real client IP from trusted proxy headers.
  *
- * Prevents IP spoofing by only trusting X-Forwarded-For, CF-Connecting-IP,
- * etc. when the direct connection comes from a trusted proxy IP/CIDR.
+ * Walks X-Forwarded-For from right to left, stopping at the first
+ * untrusted hop. Trusted proxies must append their peer's IP address.
  *
  * Sets the `client_ip` request attribute for downstream consumers.
  *
@@ -24,20 +24,12 @@ use Psr\Http\Server\RequestHandlerInterface;
  */
 final class TrustedProxyMiddleware implements MiddlewareInterface
 {
-    /** Headers to check for forwarded IP, in priority order. */
-    private const array FORWARDED_HEADERS = [
-        'CF-Connecting-IP',          // Cloudflare
-        'X-Forwarded-For',           // Standard proxy
-        'X-Real-Ip',                 // Nginx
-        'Forwarded',                 // RFC 7239
-    ];
-
     /**
      * @param list<string> $trustedProxies Trusted proxy IPs or CIDRs.
      * @param string       $attributeName  Request attribute name for resolved IP.
      */
     public function __construct(
-        private readonly array  $trustedProxies = ['127.0.0.1', '::1'],
+        private readonly array  $trustedProxies = [],
         private readonly string $attributeName  = 'client_ip',
     ) {
     }
@@ -46,38 +38,22 @@ final class TrustedProxyMiddleware implements MiddlewareInterface
         ServerRequestInterface $request,
         RequestHandlerInterface $handler,
     ): ResponseInterface {
-        $remoteAddr = $request->getServerParams()['REMOTE_ADDR'] ?? '0.0.0.0';
-        $clientIp   = $remoteAddr;
+        $remoteAddr = $request->getServerParams()['REMOTE_ADDR'] ?? null;
+        $clientIp = is_string($remoteAddr) && filter_var($remoteAddr, FILTER_VALIDATE_IP) !== false
+            ? $remoteAddr : '0.0.0.0';
+        $forwarded = $request->getHeaderLine('X-Forwarded-For');
 
-        // Only trust forwarded headers if direct connection is from a trusted proxy
-        if ($this->isTrusted($remoteAddr)) {
-            foreach (self::FORWARDED_HEADERS as $header) {
-                $value = $request->getHeaderLine($header);
-                if ($value === '') {
-                    continue;
+        if ($clientIp !== '0.0.0.0' && $forwarded !== '' && $this->isTrusted($clientIp)) {
+            foreach (array_reverse(explode(',', $forwarded)) as $hop) {
+                $hop = trim($hop);
+                if (filter_var($hop, FILTER_VALIDATE_IP) === false) {
+                    break;
                 }
-
-                // Handle Forwarded: for=1.2.3.4 (RFC 7239)
-                if (\strcasecmp($header, 'Forwarded') === 0) {
-                    if (\preg_match('/for\s*=\s*"?([^";,\s]+)/i', $value, $m)) {
-                        $clientIp = \trim($m[1], '"[]');
-                        // Strip an IPv6 port suffix: [2001:db8::1]:4711 → 2001:db8::1
-                        $clientIp = (string) \preg_replace('/\]?:\d+$/', '', $clientIp);
-                        break;
-                    }
-                    continue;
+                $clientIp = $hop;
+                if (!$this->isTrusted($hop)) {
+                    break;
                 }
-
-                // X-Forwarded-For: client, proxy1, proxy2 → take first
-                $ips = \explode(',', $value);
-                $clientIp = \trim($ips[0]);
-                break;
             }
-        }
-
-        // Validate resolved IP
-        if (\filter_var($clientIp, \FILTER_VALIDATE_IP) === false) {
-            $clientIp = $remoteAddr;
         }
 
         $request = $request->withAttribute($this->attributeName, $clientIp);
@@ -107,6 +83,9 @@ final class TrustedProxyMiddleware implements MiddlewareInterface
     private function ipInCidr(string $ip, string $cidr): bool
     {
         [$subnet, $bits] = \explode('/', $cidr, 2);
+        if (!ctype_digit($bits) || strlen($bits) > 3) {
+            return false;
+        }
         $bits = (int) $bits;
 
         $ipBin  = @\inet_pton($ip);
