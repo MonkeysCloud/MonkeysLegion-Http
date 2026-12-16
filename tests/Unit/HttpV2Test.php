@@ -13,7 +13,6 @@ use MonkeysLegion\Http\Message\Stream;
 use MonkeysLegion\Http\Message\Uri;
 use MonkeysLegion\Http\Middleware\AuthMiddleware;
 use MonkeysLegion\Http\Middleware\CorsMiddleware;
-use MonkeysLegion\Http\Middleware\CsrfMiddleware;
 use MonkeysLegion\Http\Middleware\ErrorHandlerMiddleware;
 use MonkeysLegion\Http\Middleware\ETagMiddleware;
 use MonkeysLegion\Http\Middleware\IpFilterMiddleware;
@@ -831,68 +830,6 @@ final class HttpV2Test extends TestCase
 
         // Should NOT trust X-Forwarded-For from untrusted proxy
         $this->assertSame('10.0.0.5', $data['ip']);
-    }
-
-    // ── CSRF Middleware ────────────────────────────────────────
-
-    #[Test]
-    public function csrf_sets_cookie_on_get(): void
-    {
-        $mw = new CsrfMiddleware(secureCookie: false);
-        $response = $mw->process($this->makeRequest('GET', '/'), new EchoHandler());
-
-        $cookieHeader = $response->getHeaderLine('Set-Cookie');
-        $this->assertMatchesRegularExpression('/\\Acsrf_token=[a-f0-9]{64}; Path=\\/; HttpOnly; SameSite=Strict\\z/', $cookieHeader);
-    }
-
-    #[Test]
-    public function csrf_refreshes_non_string_cookie_with_secure_defaults(): void
-    {
-        $request = $this->makeRequest('GET', '/')->withCookieParams(['csrf_token' => ['unexpected']]);
-        $response = new CsrfMiddleware(tokenLength: 16)->process($request, new EchoHandler());
-
-        $this->assertMatchesRegularExpression(
-            '/\\Acsrf_token=[a-f0-9]{32}; Path=\\/; Secure; HttpOnly; SameSite=Strict\\z/',
-            $response->getHeaderLine('Set-Cookie'),
-        );
-    }
-
-    #[Test]
-    public function csrf_validates_token_on_post(): void
-    {
-        $token = \bin2hex(\random_bytes(32));
-        $mw = new CsrfMiddleware(secureCookie: false);
-
-        $request = $this->makeRequest('POST', '/', ['_csrf' => $token])
-            ->withCookieParams(['csrf_token' => $token]);
-        $response = $mw->process($request, new EchoHandler());
-
-        $this->assertSame(200, $response->getStatusCode());
-    }
-
-    #[Test]
-    public function csrf_rejects_invalid_token(): void
-    {
-        $mw = new CsrfMiddleware(secureCookie: false);
-        $request = $this->makeRequest('POST', '/', ['_csrf' => 'wrong'])
-            ->withCookieParams(['csrf_token' => 'correct']);
-        $response = $mw->process($request, new EchoHandler());
-
-        $this->assertSame(403, $response->getStatusCode());
-    }
-
-    #[Test]
-    public function csrf_accepts_header_token(): void
-    {
-        $token = \bin2hex(\random_bytes(32));
-        $mw = new CsrfMiddleware(secureCookie: false);
-
-        $request = $this->makeRequest('POST', '/')
-            ->withCookieParams(['csrf_token' => $token])
-            ->withHeader('X-CSRF-Token', $token);
-        $response = $mw->process($request, new EchoHandler());
-
-        $this->assertSame(200, $response->getStatusCode());
     }
 
     // ── Auth Middleware ────────────────────────────────────────

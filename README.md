@@ -202,7 +202,30 @@ $response = new CookieJar()->withCookie($cookie)->applyTo($response);
 $response = new CookieJar()->withCookie($cookie->expired())->applyTo($response);
 ```
 
-Build a fresh jar for each response and apply it once. Within a jar, a later cookie with the same name, domain, and path replaces the earlier one. Applying appends separate `Set-Cookie` values and preserves headers already on the response. The jar does not read request cookies, track browser state, sign values, or encrypt them. `CsrfMiddleware` uses the jar for its outbound cookie, retaining `SameSite=Strict` and its `secureCookie` option. It treats cookie values that are not lowercase hex of the configured length as missing. This changes cookie handling, not the underlying double-submit CSRF scheme.
+Build a fresh jar for each response and apply it once. Within a jar, a later cookie with the same name, domain, and path replaces the earlier one. Applying appends separate `Set-Cookie` values and preserves headers already on the response. The jar does not read request cookies, track browser state, sign values, or encrypt them.
+
+### Signed CSRF protection
+
+`CsrfMiddleware` keeps the CSRF token in a signed cookie and validates it against a header or form field. Http stores no server-side CSRF token, but the application must supply a trusted, unpredictable binding unique to each browser session (including anonymous sessions if protecting login).
+
+```php
+use MonkeysLegion\Http\Middleware\CsrfMiddleware;
+use Psr\Http\Message\ServerRequestInterface;
+
+$csrf = new CsrfMiddleware(
+    signingKey: $csrfKey, // At least 32 random bytes from secret configuration.
+    resolveBinding: static function (ServerRequestInterface $request): ?string {
+        // Set by trusted session middleware, not copied from raw request input.
+        $binding = $request->getAttribute('verified_session_binding');
+        return is_string($binding) ? $binding : null;
+    },
+);
+```
+
+- Run after the session or equivalent browser-context middleware and after body parsing if using form fields. The binding must be stable across requests and rotate when the session rotates, including at login/logout. Do not bind to a user ID, IP address, or unverified cookie. Use the same CSRF key on all workers serving the app; key changes invalidate old cookies.
+- On `GET`, `HEAD`, and `OPTIONS`, the middleware issues a fresh token if no valid cookie exists for the current binding. Keep these methods read-only. Render the request's `csrf_token` attribute as a hidden `_csrf` field or expose it to same-origin scripts to send as `X-CSRF-Token`. The signed cookie is `HttpOnly`; its full value is not the token to submit. If the header is present, it takes precedence over the form field. Query parameters are not accepted.
+- All other methods require a valid signed cookie and a matching submitted token. A missing binding fails closed with 403, even on read-only methods. Mount this middleware only where a binding is established; it does not exempt routes or infer that a request uses non-cookie authentication. Responses passing through it are marked `private, no-store` because handlers may embed the token. Do not use response caching or conditional `304` handling on token-rendering routes.
+- **Migration:** the signing key and binding resolver are now required and unsigned cookies are no longer accepted. The default HTTPS cookie is `__Host-csrf_token` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`). `secureCookie: false` defaults to `csrf_token` for local HTTP development only. After deployment or session rotation, reload the form to obtain a valid token. Use the Http request attribute, not a separate session CSRF helper.
 
 ### Security Headers
 

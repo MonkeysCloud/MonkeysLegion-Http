@@ -47,7 +47,7 @@ The following are **out of scope**:
 
 ### Always use HTTPS in production
 
-Set `secureCookie: true` (the default) on `CsrfMiddleware` so CSRF cookies are only sent over HTTPS, and enable `Strict-Transport-Security` via `SecurityHeadersMiddleware('strict')` or `('api')`.
+Keep the default `Secure`, host-prefixed cookie on `CsrfMiddleware` in production, and enable `Strict-Transport-Security` via `SecurityHeadersMiddleware('strict')` or `('api')`. Configure a dedicated random signing key and a trusted binding that rotates with the browser session. See [Signed CSRF protection](README.md#signed-csrf-protection) for setup and migration requirements.
 
 ### CORS
 
