@@ -47,11 +47,11 @@ The following are **out of scope**:
 
 ### Always use HTTPS in production
 
-Set `secureCookie: true` (the default) on `CsrfMiddleware` so CSRF cookies are only sent over HTTPS, and enable `Strict-Transport-Security` via `SecurityHeadersMiddleware('strict')` or `('api')`.
+Keep the default `Secure`, host-prefixed cookie on `CsrfMiddleware` in production, and enable `Strict-Transport-Security` via `SecurityHeadersMiddleware('strict')` or `('api')`. Configure a dedicated random signing key and a trusted binding that rotates with the browser session. See [Signed CSRF protection](README.md#signed-csrf-protection) for setup and migration requirements.
 
 ### CORS
 
-Avoid `allowCredentials: true` together with a wildcard origin. When credentials are enabled, the middleware reflects the requesting origin instead of sending `*`, which is required by the CORS specification. Prefer an explicit allow-list of origins in production:
+The middleware defaults to an empty allow-list. Combining `allowCredentials: true` with an unrestricted `'*'` origin throws `InvalidArgumentException`. Configure an explicit allow-list of trusted origins for credentialed requests:
 
 ```php
 $cors = new CorsMiddleware(
@@ -70,11 +70,19 @@ $limiter = new RateLimitMiddleware(cache: $redisPsr16Adapter, limit: 100, window
 
 ### Trusted proxies
 
-Only mark proxies you control as trusted. An attacker can spoof `X-Forwarded-For` otherwise:
+Forwarded IP resolution is disabled by default, even if a proxy list is configured. Enable it only when `REMOTE_ADDR` identifies the actual connection peer and every trusted proxy appends its immediate peer to `X-Forwarded-For` (or the ingress overwrites the chain with its peer). Limit trust to proxy addresses under your control; do not trust whole client networks. Register the resolver middleware before IP filtering and rate limiting. Never populate its `client_ip` attribute from unverified input.
 
 ```php
-$proxy = new TrustedProxyMiddleware(trustedProxies: ['10.0.0.0/8', '203.0.113.5']);
+use MonkeysLegion\Http\Middleware\TrustedProxyMiddleware;
+use MonkeysLegion\Http\Security\TrustedHeader;
+
+$proxy = new TrustedProxyMiddleware(
+    trustedProxies: ['192.0.2.10', '2001:db8:1::/64'],
+    trustedHeader: TrustedHeader::XForwardedFor,
+);
 ```
+
+See [Trusted client IP and cookies](README.md#trusted-client-ip) for migration and handling unknown addresses.
 
 ### Credential management
 
@@ -94,7 +102,7 @@ We follow a coordinated disclosure process:
 4. **Release** — new version published with fix
 5. **Public disclosure** — advisory published after release
 
-We aim to complete this process within **14 days** for critical vulnerabilities.
+We aim to release fixes within **7 days** for confirmed critical issues and **30 days** for high-severity issues.
 
 ## Recognition
 

@@ -36,8 +36,10 @@ final class HtmlErrorRenderer implements ErrorRendererInterface
         }
 
         $activeException = $exceptions[$exceptionId];
-        $errorType = \get_class($activeException);
-        $message = \htmlspecialchars($activeException->getMessage(), \ENT_QUOTES, 'UTF-8');
+        $errorType = $debug ? \htmlspecialchars($activeException::class, \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8') : 'Error';
+        $message = $debug
+            ? \htmlspecialchars($activeException->getMessage(), \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8')
+            : 'An unexpected error occurred.';
         $file = \htmlspecialchars($activeException->getFile(), \ENT_QUOTES, 'UTF-8');
         $line = $activeException->getLine();
         $trace = $debug ? $this->formatStackTrace($activeException) : '';

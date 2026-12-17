@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
 
+use InvalidArgumentException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
@@ -26,6 +27,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  */
 final class CorsMiddleware implements MiddlewareInterface
 {
+    private const string HOST_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+
     /**
      * @param list<string>  $allowedOrigins   Allowed origin URLs; '*' (anywhere in the list)
      *                                        allows every origin, and patterns such as
@@ -35,15 +38,29 @@ final class CorsMiddleware implements MiddlewareInterface
      * @param list<string>  $exposedHeaders   Response headers the browser may read.
      * @param bool          $allowCredentials Whether to send credentials header.
      * @param int           $maxAge           Preflight cache duration in seconds.
+     * @throws InvalidArgumentException If the allow-list combines '*' with credentials
+     *                                  or contains an invalid wildcard pattern.
      */
     public function __construct(
-        private readonly array $allowedOrigins   = ['*'],
+        private readonly array $allowedOrigins   = [],
         private readonly array $allowedMethods   = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
         private readonly array $allowedHeaders   = ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
         private readonly array $exposedHeaders   = [],
         private readonly bool  $allowCredentials = false,
         private readonly int   $maxAge           = 86400,
     ) {
+        if ($allowCredentials && \in_array('*', $allowedOrigins, true)) {
+            throw new InvalidArgumentException('CORS credentials cannot be enabled with an unrestricted wildcard origin.');
+        }
+
+        $label = self::HOST_LABEL;
+        foreach ($allowedOrigins as $allowed) {
+            if ($allowed !== '*' && \str_contains($allowed, '*')
+                && !\preg_match('~\Ahttps?://\*\.' . $label . '(?:\.' . $label . ')*(?::[0-9]{1,5})?\z~i', $allowed)
+            ) {
+                throw new InvalidArgumentException('CORS wildcard patterns must use http(s)://*.host with an optional port.');
+            }
+        }
     }
 
     public function process(
@@ -52,14 +69,14 @@ final class CorsMiddleware implements MiddlewareInterface
     ): ResponseInterface {
         $origin = $request->getHeaderLine('Origin');
 
-        // No Origin header → not a CORS request
-        if ($origin === '') {
+        // With no CORS policy, leave the response unchanged.
+        if ($this->allowedOrigins === []) {
             return $handler->handle($request);
         }
 
-        // Check if origin is allowed
-        if (!$this->isOriginAllowed($origin)) {
-            return $handler->handle($request);
+        // Cache entries must vary by Origin even when no CORS headers are granted.
+        if ($origin === '' || !$this->isOriginAllowed($origin)) {
+            return $this->varyByOrigin($handler->handle($request));
         }
 
         // Preflight request
@@ -98,12 +115,12 @@ final class CorsMiddleware implements MiddlewareInterface
 
     /**
      * Match an origin against a wildcard pattern (e.g. 'https://*.example.com').
-     * The '*' cannot span the '//' scheme separator.
+     * The wildcard matches one or more complete DNS labels.
      */
     private function originMatchesPattern(string $origin, string $pattern): bool
     {
-        // '~' delimiter so '/' inside the character class does not need escaping.
-        $regex = '~^' . \str_replace('\*', '[^/]+', \preg_quote($pattern, '~')) . '$~i';
+        $labels = self::HOST_LABEL . '(?:\.' . self::HOST_LABEL . ')*';
+        $regex = '~\A' . \str_replace('\*', $labels, \preg_quote($pattern, '~')) . '\z~i';
         return \preg_match($regex, $origin) === 1;
     }
 
@@ -124,14 +141,8 @@ final class CorsMiddleware implements MiddlewareInterface
 
     private function addCorsHeaders(ResponseInterface $response, string $origin): ResponseInterface
     {
-        // Use '*' only for a wildcard allow-list without credentials; browsers reject
-        // 'Access-Control-Allow-Origin: *' when 'Allow-Credentials' is set, so the
-        // specific origin is reflected in that case.
-        $originValue = (\in_array('*', $this->allowedOrigins, true) && !$this->allowCredentials) ? '*' : $origin;
-
-        $response = $response
-            ->withHeader('Access-Control-Allow-Origin', $originValue)
-            ->withHeader('Vary', 'Origin');
+        $originValue = \in_array('*', $this->allowedOrigins, true) ? '*' : $origin;
+        $response = $this->varyByOrigin($response->withHeader('Access-Control-Allow-Origin', $originValue));
 
         if ($this->allowCredentials) {
             $response = $response->withHeader('Access-Control-Allow-Credentials', 'true');
@@ -142,5 +153,17 @@ final class CorsMiddleware implements MiddlewareInterface
         }
 
         return $response;
+    }
+
+    private function varyByOrigin(ResponseInterface $response): ResponseInterface
+    {
+        foreach (\explode(',', $response->getHeaderLine('Vary')) as $field) {
+            $field = \strtolower(\trim($field));
+            if ($field === 'origin' || $field === '*') {
+                return $response;
+            }
+        }
+
+        return $response->withAddedHeader('Vary', 'Origin');
     }
 }

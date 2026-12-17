@@ -6,6 +6,7 @@ namespace Tests\Unit\Middleware;
 use MonkeysLegion\Http\Message\Response;
 use MonkeysLegion\Http\Message\ServerRequest;
 use MonkeysLegion\Http\Message\Stream;
+use MonkeysLegion\Http\Message\Uri;
 use MonkeysLegion\Http\Middleware\SignedUrlMiddleware;
 use MonkeysLegion\Router\SignedUrlGenerator;
 use MonkeysLegion\Router\UrlGenerator;
@@ -20,7 +21,7 @@ final class SignedUrlMiddlewareTest extends TestCase
     protected function setUp(): void
     {
         // UrlGenerator with a simple base URL
-        $urlGenerator = new UrlGenerator('http://localhost');
+        $urlGenerator = new UrlGenerator();
         $this->generator = new SignedUrlGenerator($urlGenerator, str_repeat('secret_key_for_testing_', 1));
         $this->middleware = new SignedUrlMiddleware(
             $this->generator,
@@ -41,7 +42,7 @@ final class SignedUrlMiddlewareTest extends TestCase
     #[Test]
     public function unprotected_path_passes_through(): void
     {
-        $request = new ServerRequest('GET', 'http://localhost/dashboard');
+        $request = new ServerRequest(method: 'GET', uri: new Uri('http://localhost/dashboard'), body: Stream::empty());
 
         $response = $this->middleware->process($request, $this->makeHandler());
 
@@ -51,7 +52,7 @@ final class SignedUrlMiddlewareTest extends TestCase
     #[Test]
     public function protected_path_without_signature_returns_403(): void
     {
-        $request = new ServerRequest('GET', 'http://localhost/verify-email');
+        $request = new ServerRequest(method: 'GET', uri: new Uri('http://localhost/verify-email'), body: Stream::empty());
 
         $response = $this->middleware->process($request, $this->makeHandler());
 
@@ -63,7 +64,7 @@ final class SignedUrlMiddlewareTest extends TestCase
     {
         $url = 'http://localhost/verify-email?expires=' . (time() - 3600) . '&signature=abc';
 
-        $request = new ServerRequest('GET', $url);
+        $request = new ServerRequest(method: 'GET', uri: new Uri($url), body: Stream::empty());
 
         $response = $this->middleware->process($request, $this->makeHandler());
 

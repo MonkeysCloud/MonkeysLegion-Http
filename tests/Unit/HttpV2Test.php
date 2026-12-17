@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MonkeysLegion\Http\Tests\Unit;
 
 use MonkeysLegion\Http\CoreRequestHandler;
+use MonkeysLegion\Http\Error\Renderer\BasicHtmlErrorRenderer;
 use MonkeysLegion\Http\Factory\HttpFactory;
 use MonkeysLegion\Http\Message\JsonResponse;
 use MonkeysLegion\Http\Message\Response;
@@ -13,7 +14,6 @@ use MonkeysLegion\Http\Message\Stream;
 use MonkeysLegion\Http\Message\Uri;
 use MonkeysLegion\Http\Middleware\AuthMiddleware;
 use MonkeysLegion\Http\Middleware\CorsMiddleware;
-use MonkeysLegion\Http\Middleware\CsrfMiddleware;
 use MonkeysLegion\Http\Middleware\ErrorHandlerMiddleware;
 use MonkeysLegion\Http\Middleware\ETagMiddleware;
 use MonkeysLegion\Http\Middleware\IpFilterMiddleware;
@@ -25,6 +25,8 @@ use MonkeysLegion\Http\Middleware\SecurityHeadersMiddleware;
 use MonkeysLegion\Http\Middleware\TimingMiddleware;
 use MonkeysLegion\Http\Middleware\TrustedProxyMiddleware;
 use MonkeysLegion\Http\MiddlewareDispatcher;
+use MonkeysLegion\Http\Negotiation\ErrorNegotiation;
+use MonkeysLegion\Http\Security\TrustedHeader;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -453,7 +455,7 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function cors_allows_wildcards(): void
     {
-        $cors = new CorsMiddleware();
+        $cors = new CorsMiddleware(allowedOrigins: ['*']);
         $request = $this->makeRequest('GET', '/')->withHeader('Origin', 'http://example.com');
         $response = $cors->process($request, new EchoHandler());
 
@@ -472,18 +474,20 @@ final class HttpV2Test extends TestCase
         $this->assertSame('http://example.com', $response->getHeaderLine('Access-Control-Allow-Origin'));
         $this->assertTrue($response->hasHeader('Access-Control-Allow-Methods'));
         $this->assertTrue($response->hasHeader('Access-Control-Max-Age'));
+        $this->assertSame('Origin', $response->getHeaderLine('Vary'));
     }
 
     #[Test]
     public function cors_rejects_unknown_origin(): void
     {
-        $cors = new CorsMiddleware(allowedOrigins: ['http://allowed.com']);
+        $cors = new CorsMiddleware(allowedOrigins: ['http://allowed.com'], allowCredentials: true);
         $request = $this->makeRequest('GET', '/')
             ->withHeader('Origin', 'http://evil.com');
         $response = $cors->process($request, new EchoHandler());
 
-        // Should NOT have CORS headers applied
         $this->assertFalse($response->hasHeader('Access-Control-Allow-Origin'));
+        $this->assertFalse($response->hasHeader('Access-Control-Allow-Credentials'));
+        $this->assertSame('Origin', $response->getHeaderLine('Vary'));
     }
 
     #[Test]
@@ -540,19 +544,56 @@ final class HttpV2Test extends TestCase
     }
 
     #[Test]
-    public function cors_wildcard_with_credentials_reflects_origin(): void
+    public function cors_rejects_unrestricted_wildcard_with_credentials(): void
     {
-        $cors = new CorsMiddleware(
-            allowedOrigins: ['*'],
-            allowCredentials: true,
-        );
-        $request = $this->makeRequest('GET', '/')
-            ->withHeader('Origin', 'https://app.example.com');
-        $response = $cors->process($request, new EchoHandler());
+        $this->expectException(\InvalidArgumentException::class);
+        new CorsMiddleware(allowedOrigins: ['https://app.example.com', '*'], allowCredentials: true);
+    }
 
-        // '*' is not allowed with credentials — the specific origin is echoed instead
-        $this->assertSame('true', $response->getHeaderLine('Access-Control-Allow-Credentials'));
-        $this->assertSame('https://app.example.com', $response->getHeaderLine('Access-Control-Allow-Origin'));
+    #[Test]
+    public function cors_rejects_invalid_subdomain_pattern(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new CorsMiddleware(allowedOrigins: ['https://app.*.example.com']);
+    }
+
+    #[Test]
+    public function cors_does_not_grant_access_by_default(): void
+    {
+        $cors = new CorsMiddleware();
+        foreach (['GET', 'OPTIONS'] as $method) {
+            $request = $this->makeRequest($method, '/')->withHeader('Origin', 'https://app.example.com');
+            $response = $cors->process($request, new EchoHandler());
+
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertFalse($response->hasHeader('Access-Control-Allow-Origin'));
+            $this->assertFalse($response->hasHeader('Vary'));
+        }
+    }
+
+    #[Test]
+    public function cors_preserves_vary_fields_without_duplicating_origin(): void
+    {
+        $cors = new CorsMiddleware(allowedOrigins: ['https://app.example.com']);
+        $request = $this->makeRequest('GET', '/')->withHeader('Origin', 'https://app.example.com');
+        $handler = $this->createStub(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn(
+            Response::json(['ok' => true])->withHeader('Vary', ['Accept-Encoding', 'Accept, Accept-Language']),
+            Response::json(['ok' => true])->withHeader('Vary', 'Accept-Encoding, oRiGiN'),
+            Response::json(['ok' => true])->withHeader('Vary', '*'),
+            Response::json(['ok' => true])->withHeader('Vary', 'Accept-Encoding'),
+        );
+
+        $this->assertSame(
+            ['Accept-Encoding', 'Accept, Accept-Language', 'Origin'],
+            $cors->process($request, $handler)->getHeader('Vary'),
+        );
+        $this->assertSame(['Accept-Encoding, oRiGiN'], $cors->process($request, $handler)->getHeader('Vary'));
+        $this->assertSame(['*'], $cors->process($request, $handler)->getHeader('Vary'));
+        $this->assertSame(
+            ['Accept-Encoding', 'Origin'],
+            $cors->process($request->withoutHeader('Origin'), $handler)->getHeader('Vary'),
+        );
     }
 
     // ── SecurityHeaders Middleware ──────────────────────────────
@@ -754,7 +795,7 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function trusted_proxy_resolves_forwarded_ip(): void
     {
-        $mw = new TrustedProxyMiddleware(trustedProxies: ['127.0.0.1']);
+        $mw = new TrustedProxyMiddleware(trustedProxies: ['127.0.0.1'], trustedHeader: TrustedHeader::XForwardedFor);
         $request = new ServerRequest('GET', new Uri('/'), Stream::empty(), [], '1.1', ['REMOTE_ADDR' => '127.0.0.1'])
             ->withHeader('X-Forwarded-For', '203.0.113.50');
 
@@ -775,7 +816,7 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function trusted_proxy_ignores_untrusted(): void
     {
-        $mw = new TrustedProxyMiddleware(trustedProxies: ['127.0.0.1']);
+        $mw = new TrustedProxyMiddleware(trustedProxies: ['127.0.0.1'], trustedHeader: TrustedHeader::XForwardedFor);
         $request = new ServerRequest('GET', new Uri('/'), Stream::empty(), [], '1.1', ['REMOTE_ADDR' => '10.0.0.5'])
             ->withHeader('X-Forwarded-For', '1.2.3.4');
 
@@ -791,56 +832,6 @@ final class HttpV2Test extends TestCase
 
         // Should NOT trust X-Forwarded-For from untrusted proxy
         $this->assertSame('10.0.0.5', $data['ip']);
-    }
-
-    // ── CSRF Middleware ────────────────────────────────────────
-
-    #[Test]
-    public function csrf_sets_cookie_on_get(): void
-    {
-        $mw = new CsrfMiddleware(secureCookie: false);
-        $response = $mw->process($this->makeRequest('GET', '/'), new EchoHandler());
-
-        $cookieHeader = $response->getHeaderLine('Set-Cookie');
-        $this->assertStringContains('csrf_token=', $cookieHeader);
-    }
-
-    #[Test]
-    public function csrf_validates_token_on_post(): void
-    {
-        $token = \bin2hex(\random_bytes(32));
-        $mw = new CsrfMiddleware(secureCookie: false);
-
-        $request = $this->makeRequest('POST', '/', ['_csrf' => $token])
-            ->withCookieParams(['csrf_token' => $token]);
-        $response = $mw->process($request, new EchoHandler());
-
-        $this->assertSame(200, $response->getStatusCode());
-    }
-
-    #[Test]
-    public function csrf_rejects_invalid_token(): void
-    {
-        $mw = new CsrfMiddleware(secureCookie: false);
-        $request = $this->makeRequest('POST', '/', ['_csrf' => 'wrong'])
-            ->withCookieParams(['csrf_token' => 'correct']);
-        $response = $mw->process($request, new EchoHandler());
-
-        $this->assertSame(403, $response->getStatusCode());
-    }
-
-    #[Test]
-    public function csrf_accepts_header_token(): void
-    {
-        $token = \bin2hex(\random_bytes(32));
-        $mw = new CsrfMiddleware(secureCookie: false);
-
-        $request = $this->makeRequest('POST', '/')
-            ->withCookieParams(['csrf_token' => $token])
-            ->withHeader('X-CSRF-Token', $token);
-        $response = $mw->process($request, new EchoHandler());
-
-        $this->assertSame(200, $response->getStatusCode());
     }
 
     // ── Auth Middleware ────────────────────────────────────────
@@ -976,9 +967,11 @@ final class HttpV2Test extends TestCase
             new EchoHandler(),
         );
 
-        $response = $dispatcher->handle($this->makeRequest('GET', '/'));
-        $this->assertTrue($response->hasHeader('Server-Timing'));
-        $this->assertTrue($response->hasHeader('X-Request-Id'));
+        foreach (['/first', '/second'] as $path) {
+            $response = $dispatcher->handle($this->makeRequest('GET', $path));
+            $this->assertTrue($response->hasHeader('Server-Timing'));
+            $this->assertTrue($response->hasHeader('X-Request-Id'));
+        }
     }
 
     // ── HttpFactory Tests ──────────────────────────────────────
@@ -1096,27 +1089,38 @@ final class HttpV2Test extends TestCase
     {
         $mw = new ErrorHandlerMiddleware(debug: false, logger: new NullLogger());
         $handler = new ThrowingHandler(new \RuntimeException('Something broke'));
+        $request = $this->makeRequest()->withHeader('Accept', 'application/json');
 
-        $response = $mw->process($this->makeRequest(), $handler);
+        $response = $mw->process($request, $handler);
 
         $this->assertSame(500, $response->getStatusCode());
-        $body = $this->decodeJson((string) $response->getBody());
-        $this->assertSame('error', $body['status']);
-        $this->assertSame('An unexpected error occurred.', $body['message']);
+        $this->assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
+        $this->assertSame('Accept', $response->getHeaderLine('Vary'));
+        $this->assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+        $this->assertSame([
+            'type' => 'about:blank',
+            'title' => 'Internal Server Error',
+            'status' => 500,
+            'detail' => 'An unexpected error occurred.',
+        ], $this->decodeJson((string) $response->getBody()));
     }
 
     #[Test]
-    public function error_handler_middleware_debug_mode(): void
+    public function error_handler_middleware_omits_api_diagnostics_even_in_debug_mode(): void
     {
         $mw = new ErrorHandlerMiddleware(debug: true, logger: new NullLogger());
-        $handler = new ThrowingHandler(new \RuntimeException('Debug error'));
+        $handler = new ThrowingHandler(new \RuntimeException('Secret debug error'));
+        $request = $this->makeRequest()->withHeader('Accept', 'application/problem+json');
 
-        $response = $mw->process($this->makeRequest(), $handler);
+        $response = $mw->process($request, $handler);
 
         $this->assertSame(500, $response->getStatusCode());
-        $body = $this->decodeJson((string) $response->getBody());
-        $this->assertSame('Debug error', $body['message']);
-        $this->assertArrayHasKey('debug', $body);
+        $this->assertSame([
+            'type' => 'about:blank',
+            'title' => 'Internal Server Error',
+            'status' => 500,
+            'detail' => 'An unexpected error occurred.',
+        ], $this->decodeJson((string) $response->getBody()));
     }
 
     #[Test]
@@ -1124,20 +1128,87 @@ final class HttpV2Test extends TestCase
     {
         $mw = new ErrorHandlerMiddleware(debug: false, logger: new NullLogger());
         $handler = new ThrowingHandler(new \RuntimeException('Not found', 404));
+        $request = $this->makeRequest('GET', '/v2/products')
+            ->withAttribute(ErrorNegotiation::API_REQUEST_ATTRIBUTE, true);
 
-        $response = $mw->process($this->makeRequest(), $handler);
+        $response = $mw->process($request, $handler);
+        $htmlPreference = $mw->process($request->withHeader('Accept', 'text/html'), $handler);
+        $this->assertSame('application/problem+json', $htmlPreference->getHeaderLine('Content-Type'));
 
         $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
+        $this->assertSame([
+            'type' => 'about:blank',
+            'title' => 'Not Found',
+            'status' => 404,
+            'detail' => 'An unexpected error occurred.',
+        ], $this->decodeJson((string) $response->getBody()));
     }
 
     #[Test]
-    public function error_handler_middleware_passes_through_on_success(): void
+    public function error_handler_middleware_keeps_browser_errors_in_html(): void
     {
-        $mw = new ErrorHandlerMiddleware(debug: false);
+        $mw = new ErrorHandlerMiddleware(logger: new NullLogger());
+        $handler = new ThrowingHandler(new \RuntimeException('Private details', 503));
+        $request = $this->makeRequest('GET', '/api/unmarked')
+            ->withHeader('Content-Type', 'application/json');
 
-        $response = $mw->process($this->makeRequest(), new EchoHandler());
+        foreach ([
+            $request,
+            $request->withHeader('Accept', 'text/html,application/json;q=0.5'),
+            $request->withAttribute(ErrorNegotiation::API_REQUEST_ATTRIBUTE, 'true'),
+        ] as $candidate) {
+            $response = $mw->process($candidate, $handler);
 
-        $this->assertSame(200, $response->getStatusCode());
+            $this->assertSame(503, $response->getStatusCode());
+            $this->assertSame('text/html; charset=UTF-8', $response->getHeaderLine('Content-Type'));
+            $this->assertSame('Accept', $response->getHeaderLine('Vary'));
+            $this->assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+            $this->assertStringStartsWith('<!DOCTYPE html>', (string) $response->getBody());
+            $this->assertStringNotContainsString('Private details', (string) $response->getBody());
+            $this->assertStringNotContainsString('RuntimeException', (string) $response->getBody());
+        }
+    }
+
+    #[Test]
+    public function error_handler_middleware_preserves_explicit_html_renderer(): void
+    {
+        $mw = new ErrorHandlerMiddleware(renderer: new BasicHtmlErrorRenderer(), logger: new NullLogger());
+        $handler = new ThrowingHandler(new \RuntimeException('Failure', 503));
+        $request = $this->makeRequest()->withHeader('Accept', 'application/json');
+
+        $response = $mw->process($request, $handler);
+
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertSame('text/html; charset=UTF-8', $response->getHeaderLine('Content-Type'));
+        $this->assertStringStartsWith('<!DOCTYPE html>', (string) $response->getBody());
+        $this->assertStringContainsString('An internal server error occurred.', (string) $response->getBody());
+    }
+
+    #[Test]
+    public function error_handler_middleware_preserves_html_debug_output(): void
+    {
+        $mw = new ErrorHandlerMiddleware(debug: true, logger: new NullLogger());
+        $handler = new ThrowingHandler(new \RuntimeException('<private debug message>'));
+        $request = $this->makeRequest()->withHeader('Accept', 'text/html');
+
+        $response = $mw->process($request, $handler);
+
+        $this->assertStringContainsString('&lt;private debug message&gt;', (string) $response->getBody());
+        $this->assertStringNotContainsString('<private debug message>', (string) $response->getBody());
+    }
+
+    #[Test]
+    public function error_handler_middleware_leaves_downstream_responses_untouched(): void
+    {
+        $mw = new ErrorHandlerMiddleware();
+        $request = $this->makeRequest()->withHeader('Accept', 'application/json');
+
+        foreach ([Response::text('Success'), Response::text('Custom missing resource', 404)] as $response) {
+            $handler = $this->createStub(RequestHandlerInterface::class);
+            $handler->method('handle')->willReturn($response);
+            $this->assertSame($response, $mw->process($request, $handler));
+        }
     }
 
     #[Test]
@@ -1233,7 +1304,7 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function trusted_proxy_cidr_matching(): void
     {
-        $mw = new TrustedProxyMiddleware(trustedProxies: ['10.0.0.0/8']);
+        $mw = new TrustedProxyMiddleware(trustedProxies: ['10.0.0.0/8'], trustedHeader: TrustedHeader::XForwardedFor);
         $request = $this->makeRequest('GET', '/')
             ->withHeader('X-Forwarded-For', '203.0.113.50');
 
@@ -1269,20 +1340,8 @@ final class HttpV2Test extends TestCase
     #[Test]
     public function ip_filter_rejects_invalid_cidr(): void
     {
-        // /33 is invalid for IPv4
-        $mw = new IpFilterMiddleware(allowList: ['192.168.1.0/33']);
-        $request = new ServerRequest(
-            'GET',
-            new Uri('http://localhost/'),
-            Stream::empty(),
-            [],
-            '1.1',
-            ['REMOTE_ADDR' => '192.168.1.1'],
-        );
-
-        $response = $mw->process($request, new EchoHandler());
-        // Invalid CIDR should not match, so request is denied
-        $this->assertSame(403, $response->getStatusCode());
+        $this->expectException(\InvalidArgumentException::class);
+        new IpFilterMiddleware(allowList: ['192.168.1.0/33']);
     }
 
     // ── LoggingMiddleware response_size ────────────────────────

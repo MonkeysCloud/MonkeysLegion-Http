@@ -124,8 +124,11 @@ $paginated = (new JsonResponse($items))
 ```php
 use MonkeysLegion\Http\Middleware\CorsMiddleware;
 
-// Allow every origin (no credentials) → Access-Control-Allow-Origin: *
+// No cross-origin access by default
 $cors = new CorsMiddleware();
+
+// Explicitly allow every origin (no credentials) → Access-Control-Allow-Origin: *
+$cors = new CorsMiddleware(allowedOrigins: ['*']);
 
 // Allow specific origins
 $cors = new CorsMiddleware(allowedOrigins: ['https://app.example.com']);
@@ -147,9 +150,8 @@ $cors = new CorsMiddleware(
 );
 ```
 
-> ⚠️ Per the CORS specification, `Access-Control-Allow-Origin: *` cannot be combined
-> with credentials. When `allowCredentials` is `true`, the middleware echoes the
-> requesting origin instead.
+> The constructor rejects `'*'` anywhere in the allow-list when `allowCredentials`
+> is `true`. Configure trusted origins explicitly for credentialed requests.
 
 ### Rate Limiter
 
@@ -165,6 +167,65 @@ $limiter = new RateLimitMiddleware(
 // Per-route override via request attribute:
 // $request = $request->withAttribute('rate_limit', ['limit' => 10, 'window' => 60]);
 ```
+
+### Trusted client IP
+
+By default, client IP resolution uses only `REMOTE_ADDR`. If your controlled proxies append their immediate peer to `X-Forwarded-For`, configure the middleware explicitly:
+
+```php
+use MonkeysLegion\Http\Middleware\TrustedProxyMiddleware;
+use MonkeysLegion\Http\Security\TrustedHeader;
+
+$proxy = new TrustedProxyMiddleware(
+    trustedProxies: ['192.0.2.10', '2001:db8:1::/64'],
+    trustedHeader: TrustedHeader::XForwardedFor,
+);
+```
+
+- Run this middleware before `IpFilterMiddleware` and `RateLimitMiddleware`. Merely configuring `trustedProxies` no longer enables `X-Forwarded-For`. Installations that intentionally relied on the old behavior must opt in. `Forwarded`, `X-Real-IP`, and vendor headers are not used.
+- The resolver walks the chain from right to left, stopping at the first untrusted IP. If every hop is trusted, it returns the leftmost hop. Missing selected headers use the transport peer; a malformed hop in the inspected suffix or a chain over 8 KiB gives an unknown result instead. Configure ingress to reject or sanitize unexpected forwarding metadata; a trusted proxy address is not a client identity.
+- The canonical attribute is `client_ip` (a configured `attributeName` is an additional alias). `MonkeysLegion\Http\Security\ClientIpResolver::fromRequest($request)` returns a normalized address or `null`. Only trusted middleware should set the attribute. `ServerRequest::ip()` uses the same result but retains `'0.0.0.0'` for display when unknown. With any filter rules configured, unknown addresses are denied. The anonymous limiter puts unknown addresses in one bucket.
+- IPv4-mapped IPv6 addresses normalize to IPv4; trust and access rules match their IPv4 equivalents. Mapped CIDRs must use `/96`–`/128`. Invalid addresses or CIDRs in configuration now throw `InvalidArgumentException` on construction.
+
+### Response cookies
+
+`Cookie` validates outbound attributes and defaults to host-only, `Path=/`, `Secure`, `HttpOnly`, and `SameSite=Lax`. It does not encode or decode values: supply a cookie-safe representation such as base64url for opaque bytes. `SameSite::None` requires `Secure`; `__Secure-`, `__Host-`, `__Http-`, and `__Host-Http-` prefix rules are enforced. Use a `Domain` only when needed: the cookie object checks syntax, not public suffixes or whether a domain matches the response host.
+
+```php
+use MonkeysLegion\Http\Cookie\Cookie;
+use MonkeysLegion\Http\Cookie\CookieJar;
+
+$cookie = new Cookie(name: '__Host-preference', value: 'dark');
+$response = new CookieJar()->withCookie($cookie)->applyTo($response);
+
+// To delete on a later response, retain the same path, domain, and flags:
+$response = new CookieJar()->withCookie($cookie->expired())->applyTo($response);
+```
+
+Build a fresh jar for each response and apply it once. Within a jar, a later cookie with the same name, domain, and path replaces the earlier one. Applying appends separate `Set-Cookie` values and preserves headers already on the response. The jar does not read request cookies, track browser state, sign values, or encrypt them.
+
+### Signed CSRF protection
+
+`CsrfMiddleware` keeps the CSRF token in a signed cookie and validates it against a header or form field. Http stores no server-side CSRF token, but the application must supply a trusted, unpredictable binding unique to each browser session (including anonymous sessions if protecting login).
+
+```php
+use MonkeysLegion\Http\Middleware\CsrfMiddleware;
+use Psr\Http\Message\ServerRequestInterface;
+
+$csrf = new CsrfMiddleware(
+    signingKey: $csrfKey, // At least 32 random bytes from secret configuration.
+    resolveBinding: static function (ServerRequestInterface $request): ?string {
+        // Set by trusted session middleware, not copied from raw request input.
+        $binding = $request->getAttribute('verified_session_binding');
+        return is_string($binding) ? $binding : null;
+    },
+);
+```
+
+- Run after the session or equivalent browser-context middleware and after body parsing if using form fields. The binding must be stable across requests and rotate when the session rotates, including at login/logout. Do not bind to a user ID, IP address, or unverified cookie. Use the same CSRF key on all workers serving the app; key changes invalidate old cookies.
+- On `GET`, `HEAD`, and `OPTIONS`, the middleware issues a fresh token if no valid cookie exists for the current binding. Keep these methods read-only. Render the request's `csrf_token` attribute as a hidden `_csrf` field or expose it to same-origin scripts to send as `X-CSRF-Token`. The signed cookie is `HttpOnly`; its full value is not the token to submit. If the header is present, it takes precedence over the form field. Query parameters are not accepted.
+- All other methods require a valid signed cookie and a matching submitted token. A missing binding fails closed with 403, even on read-only methods. Mount this middleware only where a binding is established; it does not exempt routes or infer that a request uses non-cookie authentication. Responses passing through it are marked `private, no-store` because handlers may embed the token. Do not use response caching or conditional `304` handling on token-rendering routes.
+- **Migration:** the signing key and binding resolver are now required and unsigned cookies are no longer accepted. The default HTTPS cookie is `__Host-csrf_token` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`). `secureCookie: false` defaults to `csrf_token` for local HTTP development only. After deployment or session rotation, reload the form to obtain a valid token. Use the Http request attribute, not a separate session CSRF helper.
 
 ### Security Headers
 
@@ -192,10 +253,36 @@ $auth = new AuthMiddleware(
 );
 ```
 
-### Error Handler
+### HTTP Problem Details
+
+`ErrorHandlerMiddleware` turns downstream exceptions into HTML or [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`). It keeps exception codes in the 400–599 range and uses 500 otherwise. An explicitly configured renderer still controls the body and content type.
+
+- A trusted request attribute (`ErrorNegotiation::API_REQUEST_ATTRIBUTE`, strictly `true`) selects problem details for API groups. Routing or framework integration must set it **before** the exception handler receives the request; it cannot see attributes added to a downstream PSR-7 request clone.
+- Other requests receive problem details when `Accept` prefers `application/problem+json` or `application/json`. Quality values are respected; explicit HTML wins ties, and missing, wildcard-only or unsupported preferences default to HTML. Neither the request URL nor its `Content-Type` marks a route as API.
+- Negotiated errors have `Vary: Accept` and `Cache-Control: no-store`. Problem details never include exception messages or diagnostics, even in debug mode. Debug HTML and explicitly configured renderers retain their existing debug behavior.
+
+Use `ProblemResponseFactory` to return a problem directly:
 
 ```php
-use MonkeysLegion\Core\Error\ErrorHandler;
+use MonkeysLegion\Http\Factory\ProblemResponseFactory;
+
+return new ProblemResponseFactory()->createResponse(
+    status: 422,
+    title: 'Invalid input',
+    detail: 'Enter a valid email address.',
+    type: 'https://example.com/problems/invalid-input',
+    extensions: ['errors' => [['pointer' => '#/email']]],
+);
+```
+
+`type` defaults to `about:blank`; the default title is the HTTP status phrase when known. `detail` and `instance` are optional, and extensions cannot override standard members. Supply URI references for `type` and `instance`, and only include details safe for the client.
+
+### Global PHP Error Handler
+
+With no explicit renderer, the separate SAPI-level handler negotiates HTML or problem details from the HTTP `Accept` header and retains status 500. It has no access to API-group attributes. CLI calls without an HTTP `Accept` header keep the legacy JSON renderer. Explicit renderers and failure fallbacks remain supported.
+
+```php
+use MonkeysLegion\Http\Error\ErrorHandler;
 use MonkeysLegion\Http\Error\Renderer\JsonErrorRenderer;
 
 $handler = new ErrorHandler(debug: false);

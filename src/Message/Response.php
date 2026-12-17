@@ -118,7 +118,13 @@ class Response implements ResponseInterface
 
         $this->reasonPhrase = $reasonPhrase !== ''
             ? $reasonPhrase
-            : (self::REASON_PHRASES[$this->statusCode] ?? '');
+            : self::defaultReasonPhrase($this->statusCode);
+    }
+
+    /** Return the default phrase for a known HTTP status, or an empty string. */
+    public static function defaultReasonPhrase(int $status): string
+    {
+        return self::REASON_PHRASES[$status] ?? '';
     }
 
     // ── Static Named Constructors ──────────────────────────────
@@ -242,7 +248,7 @@ class Response implements ResponseInterface
         $new->statusCode   = $code;
         $new->reasonPhrase = $reasonPhrase !== ''
             ? $reasonPhrase
-            : (self::REASON_PHRASES[$code] ?? '');
+            : self::defaultReasonPhrase($code);
         return $new;
     }
 
