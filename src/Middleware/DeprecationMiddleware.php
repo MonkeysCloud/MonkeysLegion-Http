@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
@@ -34,11 +35,15 @@ final class DeprecationMiddleware implements MiddlewareInterface
 
         // Check if the route handler has a #[Deprecated] attribute
         $handler_attr = $request->getAttribute('handler');
-        if (!is_array($handler_attr) || count($handler_attr) < 2) {
+        if (!\is_array($handler_attr) || \count($handler_attr) < 2) {
             return $response;
         }
 
-        [$class, $method] = $handler_attr;
+        $class = $handler_attr[0] ?? null;
+        $method = $handler_attr[1] ?? null;
+        if ((!\is_object($class) && !\is_string($class)) || !\is_string($method)) {
+            return $response;
+        }
 
         try {
             $refMethod = new ReflectionMethod($class, $method);
@@ -47,7 +52,7 @@ final class DeprecationMiddleware implements MiddlewareInterface
         }
 
         $deprecatedAttrs = $refMethod->getAttributes(
-            \MonkeysLegion\Router\Attributes\Deprecated::class
+            \MonkeysLegion\Router\Attributes\Deprecated::class,
         );
 
         if (empty($deprecatedAttrs)) {
@@ -72,7 +77,7 @@ final class DeprecationMiddleware implements MiddlewareInterface
         if ($deprecated->link !== '') {
             $response = $response->withHeader(
                 'Link',
-                '<' . $deprecated->link . '>; rel="deprecation"'
+                '<' . $deprecated->link . '>; rel="deprecation"',
             );
         }
 

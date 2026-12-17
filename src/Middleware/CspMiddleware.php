@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
@@ -24,7 +25,7 @@ final class CspMiddleware implements MiddlewareInterface
 {
     private const string SELF = "'self'";
     private const string NONE = "'none'";
-    private const string NONCE_PLACEHOLDER = "{nonce}";
+    private const string NONCE_PLACEHOLDER = '{nonce}';
 
     /** @var array<string, string> */
     private readonly array $directives;
@@ -70,10 +71,10 @@ final class CspMiddleware implements MiddlewareInterface
         $parts = [];
 
         foreach ($this->directives as $directive => $value) {
-            $parts[] = $directive . ' ' . str_replace(self::NONCE_PLACEHOLDER, $nonce, $value);
+            $parts[] = $directive . ' ' . \str_replace(self::NONCE_PLACEHOLDER, $nonce, $value);
         }
 
-        return implode('; ', $parts);
+        return \implode('; ', $parts);
     }
 
     /**

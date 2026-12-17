@@ -1320,7 +1320,6 @@ final class HttpV2Test extends TestCase
 
         $capturedIp = null;
         $handler = new class ($capturedIp) implements RequestHandlerInterface {
-            /** @phpstan-ignore property.onlyWritten */
             public function __construct(private mixed &$ip)
             {
             }
@@ -1351,7 +1350,6 @@ final class HttpV2Test extends TestCase
     {
         $loggedContext = null;
         $logger = new class ($loggedContext) implements \Psr\Log\LoggerInterface {
-            /** @phpstan-ignore property.onlyWritten */
             public function __construct(private mixed &$context)
             {
             }

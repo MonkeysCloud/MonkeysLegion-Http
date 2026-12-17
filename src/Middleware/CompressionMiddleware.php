@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
@@ -60,7 +61,8 @@ final class CompressionMiddleware implements MiddlewareInterface
         private readonly int  $minSize = 1024,
         private readonly int  $gzipLevel = 6,
         private readonly bool $enableBrotli = true,
-    ) {}
+    ) {
+    }
 
     public function process(
         ServerRequestInterface $request,
@@ -69,7 +71,7 @@ final class CompressionMiddleware implements MiddlewareInterface
         $response = $handler->handle($request);
 
         // Skip non-compressible status codes
-        if (in_array($response->getStatusCode(), self::SKIP_STATUS_CODES, true)) {
+        if (\in_array($response->getStatusCode(), self::SKIP_STATUS_CODES, true)) {
             return $response;
         }
 
@@ -80,7 +82,7 @@ final class CompressionMiddleware implements MiddlewareInterface
 
         // Skip streaming responses
         $contentType = $response->getHeaderLine('Content-Type');
-        if (str_contains($contentType, 'text/event-stream')) {
+        if (\str_contains($contentType, 'text/event-stream')) {
             return $response;
         }
 
@@ -99,7 +101,7 @@ final class CompressionMiddleware implements MiddlewareInterface
         $content = $body->getContents();
 
         // Skip small responses
-        if (strlen($content) < $this->minSize) {
+        if (\strlen($content) < $this->minSize) {
             $body->rewind();
             return $response;
         }
@@ -117,7 +119,7 @@ final class CompressionMiddleware implements MiddlewareInterface
         // Compress
         $compressed = match ($encoding) {
             'br'    => $this->compressBrotli($content),
-            'gzip'  => gzencode($content, $this->gzipLevel),
+            'gzip'  => \gzencode($content, $this->gzipLevel),
             default => false,
         };
 
@@ -128,7 +130,7 @@ final class CompressionMiddleware implements MiddlewareInterface
         }
 
         // Only use compression if it actually reduces size
-        if (strlen($compressed) >= strlen($content)) {
+        if (\strlen($compressed) >= \strlen($content)) {
             $body->rewind();
             return $response;
         }
@@ -139,13 +141,13 @@ final class CompressionMiddleware implements MiddlewareInterface
         $response = $response
             ->withBody($stream)
             ->withHeader('Content-Encoding', $encoding)
-            ->withHeader('Content-Length', (string) strlen($compressed));
+            ->withHeader('Content-Length', (string) \strlen($compressed));
 
         // Add Vary header (merge with existing)
         $existingVary = $response->getHeaderLine('Vary');
         if ($existingVary !== '') {
             // Ensure Accept-Encoding is in the Vary header
-            if (!str_contains(strtolower($existingVary), 'accept-encoding')) {
+            if (!\str_contains(\strtolower($existingVary), 'accept-encoding')) {
                 $response = $response->withHeader('Vary', $existingVary . ', Accept-Encoding');
             }
         } else {
@@ -170,7 +172,7 @@ final class CompressionMiddleware implements MiddlewareInterface
         $encodings = $this->parseAcceptEncoding($acceptEncoding);
 
         // Prefer brotli if available (better compression ratio)
-        if ($this->enableBrotli && function_exists('brotli_compress')) {
+        if ($this->enableBrotli && \function_exists('brotli_compress')) {
             if (isset($encodings['br']) && $encodings['br'] > 0) {
                 return 'br';
             }
@@ -183,7 +185,7 @@ final class CompressionMiddleware implements MiddlewareInterface
 
         // Some clients send '*' to mean "any"
         if (isset($encodings['*']) && $encodings['*'] > 0) {
-            return function_exists('brotli_compress') ? 'br' : 'gzip';
+            return \function_exists('brotli_compress') ? 'br' : 'gzip';
         }
 
         return null;
@@ -197,15 +199,17 @@ final class CompressionMiddleware implements MiddlewareInterface
     private function parseAcceptEncoding(string $header): array
     {
         $encodings = [];
-        $parts = explode(',', $header);
+        $parts = \explode(',', $header);
 
         foreach ($parts as $part) {
-            $part = trim($part);
-            if ($part === '') continue;
+            $part = \trim($part);
+            if ($part === '') {
+                continue;
+            }
 
             // Check for q-value: "gzip;q=0.8"
-            if (preg_match('/^([a-zA-Z*]+)(?:;\s*q=([0-9.]+))?$/', $part, $matches)) {
-                $encoding = strtolower($matches[1]);
+            if (\preg_match('/^([a-zA-Z*]+)(?:;\s*q=([0-9.]+))?$/', $part, $matches)) {
+                $encoding = \strtolower($matches[1]);
                 $qValue = isset($matches[2]) ? (float) $matches[2] : 1.0;
                 $encodings[$encoding] = $qValue;
             }
@@ -219,10 +223,10 @@ final class CompressionMiddleware implements MiddlewareInterface
      */
     private function compressBrotli(string $data): string|false
     {
-        if (!function_exists('brotli_compress')) {
+        if (!\function_exists('brotli_compress')) {
             return false;
         }
-        return @brotli_compress($data, $this->gzipLevel);
+        return @\brotli_compress($data, $this->gzipLevel);
     }
 
     /**
@@ -231,7 +235,7 @@ final class CompressionMiddleware implements MiddlewareInterface
     private function isCompressedMimeType(string $contentType): bool
     {
         // Extract MIME type (ignore charset etc.)
-        $mime = strtolower(trim(explode(';', $contentType)[0]));
-        return in_array($mime, self::SKIP_MIME_TYPES, true);
+        $mime = \strtolower(\trim(\explode(';', $contentType)[0]));
+        return \in_array($mime, self::SKIP_MIME_TYPES, true);
     }
 }

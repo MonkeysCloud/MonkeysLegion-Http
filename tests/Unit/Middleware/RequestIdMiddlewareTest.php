@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Tests\Unit\Middleware;
@@ -45,7 +46,7 @@ final class RequestIdMiddlewareTest extends TestCase
         $upstreamId = 'abc-123-def-456';
 
         $request = $this->createMock(ServerRequestInterface::class);
-        $request->method('getHeaderLine')->willReturnCallback(fn($name) => $name === 'X-Request-Id' ? $upstreamId : '');
+        $request->method('getHeaderLine')->willReturnCallback(fn ($name) => $name === 'X-Request-Id' ? $upstreamId : '');
         $request->method('withAttribute')->willReturnSelf();
         $request->method('withHeader')->willReturnSelf();
 
@@ -67,7 +68,7 @@ final class RequestIdMiddlewareTest extends TestCase
         $invalidId = '"; drop table; --'; // SQL injection attempt
 
         $request = $this->createMock(ServerRequestInterface::class);
-        $request->method('getHeaderLine')->willReturnCallback(fn($name) => $name === 'X-Request-Id' ? $invalidId : '');
+        $request->method('getHeaderLine')->willReturnCallback(fn ($name) => $name === 'X-Request-Id' ? $invalidId : '');
         $request->method('withAttribute')->willReturnSelf();
         $request->method('withHeader')->willReturnSelf();
 
@@ -112,7 +113,7 @@ final class RequestIdMiddlewareTest extends TestCase
 
         $request = $this->createMock(ServerRequestInterface::class);
         $request->method('getHeaderLine')->willReturnCallback(
-            fn($name) => $name === 'X-Correlation-Id' ? $upstreamCorrelationId : ''
+            fn ($name) => $name === 'X-Correlation-Id' ? $upstreamCorrelationId : '',
         );
         $request->method('withAttribute')->willReturnSelf();
         $request->method('withHeader')->willReturnSelf();

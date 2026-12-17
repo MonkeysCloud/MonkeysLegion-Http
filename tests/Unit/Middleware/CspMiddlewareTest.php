@@ -1,27 +1,30 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Unit\Middleware;
 
+use MonkeysLegion\Http\Message\Response;
+use MonkeysLegion\Http\Message\Stream;
 use MonkeysLegion\Http\Middleware\CspMiddleware;
 use MonkeysLegion\Http\Support\NonceGenerator;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use MonkeysLegion\Http\Message\Response;
-use MonkeysLegion\Http\Message\Stream;
 
 final class CspMiddlewareTest extends TestCase
 {
     private function makeRequest(): \Psr\Http\Message\ServerRequestInterface
     {
         return new \MonkeysLegion\Http\Message\ServerRequest(
-            method: 'GET', uri: new \MonkeysLegion\Http\Message\Uri('/test'), body: Stream::empty(),
+            method: 'GET',
+            uri: new \MonkeysLegion\Http\Message\Uri('/test'),
+            body: Stream::empty(),
         );
     }
 
     private function makeHandler(): \Psr\Http\Server\RequestHandlerInterface
     {
-        return new readonly class implements \Psr\Http\Server\RequestHandlerInterface {
+        return new readonly class () implements \Psr\Http\Server\RequestHandlerInterface {
             public function handle(\Psr\Http\Message\ServerRequestInterface $request): \Psr\Http\Message\ResponseInterface
             {
                 return new Response(Stream::createFromString('ok'));
@@ -62,18 +65,17 @@ final class CspMiddlewareTest extends TestCase
         $header2 = $resp2->getHeaderLine('Content-Security-Policy');
 
         // Extract nonces
-        preg_match("/'nonce-([a-f0-9]+)'/", $header1, $m1);
-        preg_match("/'nonce-([a-f0-9]+)'/", $header2, $m2);
-
-        self::assertNotEmpty($m1, 'First response should contain a nonce');
-        self::assertNotEmpty($m2, 'Second response should contain a nonce');
+        if (\preg_match("/'nonce-([a-f0-9]+)'/", $header1, $m1) !== 1
+            || \preg_match("/'nonce-([a-f0-9]+)'/", $header2, $m2) !== 1) {
+            self::fail('Both responses should contain a nonce');
+        }
         self::assertNotEquals($m1[1], $m2[1], 'Nonces should be unique per request');
     }
 
     #[Test]
     public function stores_nonce_on_request_attribute(): void
     {
-        $handler = new class implements \Psr\Http\Server\RequestHandlerInterface {
+        $handler = new class () implements \Psr\Http\Server\RequestHandlerInterface {
             public ?\Psr\Http\Message\ServerRequestInterface $captured = null;
 
             public function handle(\Psr\Http\Message\ServerRequestInterface $request): \Psr\Http\Message\ResponseInterface
@@ -89,7 +91,7 @@ final class CspMiddlewareTest extends TestCase
         self::assertNotNull($handler->captured ?? null);
         $nonce = $handler->captured->getAttribute('csp_nonce');
         self::assertIsString($nonce);
-        self::assertSame(64, strlen($nonce), 'Nonce should be 64 hex chars (32 bytes)');
+        self::assertSame(64, \strlen($nonce), 'Nonce should be 64 hex chars (32 bytes)');
     }
 
     #[Test]
@@ -122,6 +124,6 @@ final class CspMiddlewareTest extends TestCase
         $nonce = $gen->generate();
 
         self::assertMatchesRegularExpression('/^[a-f0-9]+$/', $nonce);
-        self::assertSame(64, strlen($nonce));
+        self::assertSame(64, \strlen($nonce));
     }
 }

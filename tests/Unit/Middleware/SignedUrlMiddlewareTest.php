@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Unit\Middleware;
@@ -22,7 +23,7 @@ final class SignedUrlMiddlewareTest extends TestCase
     {
         // UrlGenerator with a simple base URL
         $urlGenerator = new UrlGenerator();
-        $this->generator = new SignedUrlGenerator($urlGenerator, str_repeat('secret_key_for_testing_', 1));
+        $this->generator = new SignedUrlGenerator($urlGenerator, \str_repeat('secret_key_for_testing_', 1));
         $this->middleware = new SignedUrlMiddleware(
             $this->generator,
             ['/verify-email'],
@@ -31,7 +32,7 @@ final class SignedUrlMiddlewareTest extends TestCase
 
     private function makeHandler(): \Psr\Http\Server\RequestHandlerInterface
     {
-        return new readonly class implements \Psr\Http\Server\RequestHandlerInterface {
+        return new readonly class () implements \Psr\Http\Server\RequestHandlerInterface {
             public function handle(\Psr\Http\Message\ServerRequestInterface $request): \Psr\Http\Message\ResponseInterface
             {
                 return new Response(Stream::createFromString('ok'));
@@ -62,7 +63,7 @@ final class SignedUrlMiddlewareTest extends TestCase
     #[Test]
     public function expired_signed_url_returns_410(): void
     {
-        $url = 'http://localhost/verify-email?expires=' . (time() - 3600) . '&signature=abc';
+        $url = 'http://localhost/verify-email?expires=' . (\time() - 3600) . '&signature=abc';
 
         $request = new ServerRequest(method: 'GET', uri: new Uri($url), body: Stream::empty());
 

@@ -1,16 +1,16 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Tests\Unit\Middleware;
 
-use MonkeysLegion\Http\Middleware\ConditionalMiddleware;
 use MonkeysLegion\Http\Message\Response;
 use MonkeysLegion\Http\Message\Stream;
+use MonkeysLegion\Http\Middleware\ConditionalMiddleware;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Message\StreamInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
 /**
@@ -40,7 +40,7 @@ final class ConditionalMiddlewareTest extends TestCase
     #[Test]
     public function sets_last_modified_from_timestamp_attribute(): void
     {
-        $timestamp = time() - 3600;
+        $timestamp = \time() - 3600;
 
         $request = $this->makeRequest('GET', [])
             ->withAttribute('last_modified', $timestamp);
@@ -159,6 +159,7 @@ final class ConditionalMiddlewareTest extends TestCase
 
     // ── Helpers ──────────────────────────────────────────────────
 
+    /** @param array<string, string> $headers */
     private function makeRequest(string $method, array $headers): ServerRequestInterface
     {
         $request = $this->createMock(ServerRequestInterface::class);
@@ -166,18 +167,18 @@ final class ConditionalMiddlewareTest extends TestCase
 
         $headerMap = [];
         foreach ($headers as $name => $value) {
-            $headerMap[strtolower($name)] = [$value];
+            $headerMap[\strtolower($name)] = [$value];
         }
 
-        $request->method('hasHeader')->willReturnCallback(fn($n) => isset($headerMap[strtolower($n)]));
-        $request->method('getHeaderLine')->willReturnCallback(fn($n) => $headerMap[strtolower($n)][0] ?? '');
-        $request->method('getHeader')->willReturnCallback(fn($n) => $headerMap[strtolower($n)] ?? []);
+        $request->method('hasHeader')->willReturnCallback(fn ($n) => isset($headerMap[\strtolower($n)]));
+        $request->method('getHeaderLine')->willReturnCallback(fn ($n) => $headerMap[\strtolower($n)][0] ?? '');
+        $request->method('getHeader')->willReturnCallback(fn ($n) => $headerMap[\strtolower($n)] ?? []);
         $request->method('withAttribute')->willReturnSelf();
-        $request->method('getAttribute')->willReturnCallback(fn($n, $d = null) => $this->requestAttrs[$n] ?? $d);
+        $request->method('getAttribute')->willReturnCallback(fn ($n, $d = null) => $this->requestAttrs[$n] ?? $d);
 
         // Store attributes for withAttribute chaining
         $this->requestAttrs = [];
-        $request->method('withAttribute')->willReturnCallback(function($n, $v) use ($request) {
+        $request->method('withAttribute')->willReturnCallback(function ($n, $v) use ($request) {
             $this->requestAttrs[$n] = $v;
             return $request;
         });
@@ -185,8 +186,10 @@ final class ConditionalMiddlewareTest extends TestCase
         return $request;
     }
 
+    /** @var array<string, mixed> */
     private array $requestAttrs = [];
 
+    /** @param array<string, string> $headers */
     private function makeResponse(string $body, int $status, array $headers): ResponseInterface
     {
         $stream = Stream::createFromString($body);
@@ -195,8 +198,10 @@ final class ConditionalMiddlewareTest extends TestCase
 
     private function makeHandler(ResponseInterface $response): RequestHandlerInterface
     {
-        return new class($response) implements RequestHandlerInterface {
-            public function __construct(private readonly ResponseInterface $response) {}
+        return new class ($response) implements RequestHandlerInterface {
+            public function __construct(private readonly ResponseInterface $response)
+            {
+            }
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return $this->response;

@@ -37,7 +37,8 @@ final class MiddlewareDispatcher implements RequestHandlerInterface
                 public function __construct(
                     private MiddlewareInterface $middleware,
                     private RequestHandlerInterface $next,
-                ) {}
+                ) {
+                }
 
                 public function handle(ServerRequestInterface $request): ResponseInterface
                 {
