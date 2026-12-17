@@ -2,7 +2,6 @@
   "name": "monkeyscloud/monkeyslegion-http",
   "description": "High-performance PSR-7/PSR-15/PSR-17 HTTP message implementations, middleware stack, and SAPI emitter for the MonkeysLegion framework.",
   "type": "library",
-  "version": "2.2.1",
   "license": "MIT",
   "readme": "README.md",
   "keywords": [
@@ -41,9 +40,9 @@
     "monkeyscloud/monkeyslegion-core": "^2.0"
   },
   "require-dev": {
-    "friendsofphp/php-cs-fixer": "^3.0",
+    "friendsofphp/php-cs-fixer": "^3.95",
     "infection/infection": "^0.34",
-    "phpstan/phpstan": "^2.0",
+    "phpstan/phpstan": "^2.4",
     "phpunit/phpunit": "^11.0",
     "monkeyscloud/monkeyslegion-router": "^2.2",
     "predis/predis": "^3.8.1",
@@ -72,7 +71,7 @@
   },
   "extra": {
     "branch-alias": {
-      "dev-main": "2.2.x-dev"
+      "dev-main": "2.3.x-dev"
     }
   },
   "scripts": {
@@ -80,7 +79,7 @@
     "test:coverage": "XDEBUG_MODE=coverage phpunit --colors=always --coverage-html .build/coverage --coverage-text",
     "test:integration": "RUN_INTEGRATION_TESTS=1 phpunit --colors=always --no-coverage --testsuite Feature",
     "test:integration:docker": "docker compose -f docker-compose.integration.yml up -d --wait && RUN_INTEGRATION_TESTS=1 phpunit --colors=always --no-coverage --testsuite Feature",
-    "phpstan": "phpstan analyse --ansi",
+    "phpstan": "phpstan analyse --ansi --memory-limit=512M",
     "infection": "XDEBUG_MODE=coverage php -d zend.assertions=1 vendor/bin/infection --threads=4 --no-progress",
     "cs-fix": "php-cs-fixer fix --config=.php-cs-fixer.php --ansi",
     "cs-check": "php-cs-fixer fix --config=.php-cs-fixer.php --dry-run --ansi",

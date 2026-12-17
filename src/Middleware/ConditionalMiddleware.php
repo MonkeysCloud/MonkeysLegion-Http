@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
@@ -48,7 +49,7 @@ final class ConditionalMiddleware implements MiddlewareInterface
 
         // Only handle conditional responses for GET/HEAD
         $method = $request->getMethod();
-        if (!in_array($method, ['GET', 'HEAD'], true)) {
+        if (!\in_array($method, ['GET', 'HEAD'], true)) {
             return $response;
         }
 
@@ -106,18 +107,18 @@ final class ConditionalMiddleware implements MiddlewareInterface
         if ($attr instanceof \DateTimeInterface) {
             return $attr;
         }
-        if (is_string($attr) && $attr !== '') {
+        if (\is_string($attr) && $attr !== '') {
             $parsed = $this->parseHttpDate($attr);
             if ($parsed !== null) {
                 return $parsed;
             }
             // Try as a Unix timestamp
-            if (is_numeric($attr)) {
-                return (new \DateTimeImmutable())->setTimestamp((int) $attr);
+            if (\is_numeric($attr)) {
+                return new \DateTimeImmutable()->setTimestamp((int) $attr);
             }
         }
-        if (is_int($attr) && $attr > 0) {
-            return (new \DateTimeImmutable())->setTimestamp($attr);
+        if (\is_int($attr) && $attr > 0) {
+            return new \DateTimeImmutable()->setTimestamp($attr);
         }
 
         // 3. Try existing Last-Modified header on response

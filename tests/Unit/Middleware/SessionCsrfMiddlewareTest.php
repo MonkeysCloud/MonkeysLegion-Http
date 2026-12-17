@@ -20,7 +20,7 @@ final class SessionCsrfMiddlewareTest extends TestCase
             sessionToken: static fn (): never => throw new \LogicException('Session must not be read.'),
             origin: 'https://app.example.test',
         );
-        $request = (new ServerRequest(method: 'POST', uri: new Uri('https://app.example.test/form'), body: Stream::empty()))
+        $request = new ServerRequest(method: 'POST', uri: new Uri('https://app.example.test/form'), body: Stream::empty())
             ->withHeader('Origin', 'https://other.example.test');
         $handler = $this->createMock(RequestHandlerInterface::class);
         $handler->expects(self::never())->method('handle');

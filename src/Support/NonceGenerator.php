@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Support;
@@ -18,10 +19,10 @@ final class NonceGenerator
     /**
      * Generate a random nonce (hex-encoded).
      *
-     * @param int $length Byte length (default 32 → 64 hex chars).
+     * @param positive-int $length Byte length (default 32 → 64 hex chars).
      */
     public function generate(int $length = self::DEFAULT_LENGTH): string
     {
-        return bin2hex(random_bytes($length));
+        return \bin2hex(\random_bytes($length));
     }
 }

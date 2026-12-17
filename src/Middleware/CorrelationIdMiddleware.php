@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
@@ -29,7 +30,8 @@ final class CorrelationIdMiddleware implements MiddlewareInterface
     public function __construct(
         private readonly string $headerName    = 'X-Correlation-Id',
         private readonly string $attributeName = 'correlation_id',
-    ) {}
+    ) {
+    }
 
     public function process(
         ServerRequestInterface $request,
@@ -40,7 +42,8 @@ final class CorrelationIdMiddleware implements MiddlewareInterface
 
         // Fall back to request_id if no correlation ID
         if ($correlationId === '') {
-            $correlationId = (string) ($request->getAttribute('request_id') ?? '');
+            $requestId = $request->getAttribute('request_id');
+            $correlationId = \is_string($requestId) ? $requestId : '';
         }
 
         // Generate new if neither exists
@@ -61,9 +64,9 @@ final class CorrelationIdMiddleware implements MiddlewareInterface
 
     private static function uuid4(): string
     {
-        $bytes = random_bytes(16);
-        $bytes[6] = chr(ord($bytes[6]) & 0x0f | 0x40);
-        $bytes[8] = chr(ord($bytes[8]) & 0x3f | 0x80);
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+        $bytes = \random_bytes(16);
+        $bytes[6] = \chr(\ord($bytes[6]) & 0x0f | 0x40);
+        $bytes[8] = \chr(\ord($bytes[8]) & 0x3f | 0x80);
+        return \vsprintf('%s%s-%s-%s-%s-%s%s%s', \str_split(\bin2hex($bytes), 4));
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MonkeysLegion\Http\Middleware;
@@ -34,7 +35,8 @@ final class SignedUrlMiddleware implements MiddlewareInterface
     public function __construct(
         private readonly SignedUrlGenerator $generator,
         private readonly array $protectedPatterns = [],
-    ) {}
+    ) {
+    }
 
     public function process(
         ServerRequestInterface $request,
@@ -53,10 +55,10 @@ final class SignedUrlMiddleware implements MiddlewareInterface
 
         // Check expiration separately to return correct status code.
         $queryParams = [];
-        parse_str($uri->getQuery(), $queryParams);
+        \parse_str($uri->getQuery(), $queryParams);
 
         // Check if expired.
-        if (isset($queryParams['expires']) && (int) $queryParams['expires'] < time()) {
+        if (isset($queryParams['expires']) && (int) $queryParams['expires'] < \time()) {
             return $this->jsonError(410, 'The signed URL has expired.');
         }
 
@@ -78,7 +80,7 @@ final class SignedUrlMiddleware implements MiddlewareInterface
         }
 
         foreach ($this->protectedPatterns as $pattern) {
-            if (str_starts_with($path, $pattern)) {
+            if (\str_starts_with($path, $pattern)) {
                 return true;
             }
         }
@@ -88,10 +90,10 @@ final class SignedUrlMiddleware implements MiddlewareInterface
 
     private function jsonError(int $status, string $message): ResponseInterface
     {
-        $body = json_encode([
+        $body = \json_encode([
             'status'  => 'error',
             'message' => $message,
-        ], JSON_UNESCAPED_SLASHES);
+        ], \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR);
 
         return new Response(
             Stream::createFromString($body),

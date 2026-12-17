@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# The Router dev dependency requires HTTP ^2.0. Checkout uses a detached
+# merge commit for PRs, so Composer cannot infer a compatible root version.
+env:
+  COMPOSER_ROOT_VERSION: '2.3.x-dev'
+
 jobs:
   quality:
     runs-on: ubuntu-latest
