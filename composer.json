@@ -79,7 +79,7 @@
     "test:coverage": "XDEBUG_MODE=coverage phpunit --colors=always --coverage-html .build/coverage --coverage-text",
     "test:integration": "RUN_INTEGRATION_TESTS=1 phpunit --colors=always --no-coverage --testsuite Feature",
     "test:integration:docker": "docker compose -f docker-compose.integration.yml up -d --wait && RUN_INTEGRATION_TESTS=1 phpunit --colors=always --no-coverage --testsuite Feature",
-    "phpstan": "phpstan analyse --ansi",
+    "phpstan": "phpstan analyse --ansi --memory-limit=512M",
     "infection": "XDEBUG_MODE=coverage php -d zend.assertions=1 vendor/bin/infection --threads=4 --no-progress",
     "cs-fix": "php-cs-fixer fix --config=.php-cs-fixer.php --ansi",
     "cs-check": "php-cs-fixer fix --config=.php-cs-fixer.php --dry-run --ansi",
