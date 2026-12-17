@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MonkeysLegion\Http\Tests\Unit;
 
 use MonkeysLegion\Http\CoreRequestHandler;
+use MonkeysLegion\Http\Error\Renderer\BasicHtmlErrorRenderer;
 use MonkeysLegion\Http\Factory\HttpFactory;
 use MonkeysLegion\Http\Message\JsonResponse;
 use MonkeysLegion\Http\Message\Response;
@@ -1091,23 +1092,29 @@ final class HttpV2Test extends TestCase
         $response = $mw->process($this->makeRequest(), $handler);
 
         $this->assertSame(500, $response->getStatusCode());
-        $body = $this->decodeJson((string) $response->getBody());
-        $this->assertSame('error', $body['status']);
-        $this->assertSame('An unexpected error occurred.', $body['message']);
+        $this->assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
+        $this->assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+        $this->assertSame([
+            'type' => 'about:blank',
+            'title' => 'Internal Server Error',
+            'status' => 500,
+            'detail' => 'An unexpected error occurred.',
+        ], $this->decodeJson((string) $response->getBody()));
     }
 
     #[Test]
     public function error_handler_middleware_debug_mode(): void
     {
         $mw = new ErrorHandlerMiddleware(debug: true, logger: new NullLogger());
-        $handler = new ThrowingHandler(new \RuntimeException('Debug error'));
+        $handler = new ThrowingHandler(new \RuntimeException("Debug error \xFF"));
 
         $response = $mw->process($this->makeRequest(), $handler);
 
         $this->assertSame(500, $response->getStatusCode());
         $body = $this->decodeJson((string) $response->getBody());
-        $this->assertSame('Debug error', $body['message']);
+        $this->assertSame("Debug error \u{FFFD}", $body['detail']);
         $this->assertArrayHasKey('debug', $body);
+        $this->assertSame('no-store', $response->getHeaderLine('Cache-Control'));
     }
 
     #[Test]
@@ -1119,6 +1126,27 @@ final class HttpV2Test extends TestCase
         $response = $mw->process($this->makeRequest(), $handler);
 
         $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame([
+            'type' => 'about:blank',
+            'title' => 'Not Found',
+            'status' => 404,
+            'detail' => 'An unexpected error occurred.',
+        ], $this->decodeJson((string) $response->getBody()));
+    }
+
+    #[Test]
+    public function error_handler_middleware_preserves_explicit_html_renderer(): void
+    {
+        $mw = new ErrorHandlerMiddleware(renderer: new BasicHtmlErrorRenderer(), logger: new NullLogger());
+        $handler = new ThrowingHandler(new \RuntimeException('Failure', 503));
+        $request = $this->makeRequest()->withHeader('Accept', 'text/html');
+
+        $response = $mw->process($request, $handler);
+
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertSame('text/html; charset=UTF-8', $response->getHeaderLine('Content-Type'));
+        $this->assertStringStartsWith('<!DOCTYPE html>', (string) $response->getBody());
+        $this->assertStringContainsString('An internal server error occurred.', (string) $response->getBody());
     }
 
     #[Test]

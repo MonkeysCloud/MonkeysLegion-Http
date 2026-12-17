@@ -253,10 +253,32 @@ $auth = new AuthMiddleware(
 );
 ```
 
-### Error Handler
+### HTTP Problem Details
+
+`ErrorHandlerMiddleware` turns downstream exceptions into [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) responses (`application/problem+json`). It keeps exception codes in the 400–599 range and uses 500 otherwise. Production responses omit exception details; debug mode includes them. An explicitly configured renderer, such as `BasicHtmlErrorRenderer`, still controls the body and content type. The middleware does not negotiate by `Accept`.
+
+Use `ProblemResponseFactory` to return a problem directly:
 
 ```php
-use MonkeysLegion\Core\Error\ErrorHandler;
+use MonkeysLegion\Http\Factory\ProblemResponseFactory;
+
+return new ProblemResponseFactory()->createResponse(
+    status: 422,
+    title: 'Invalid input',
+    detail: 'Enter a valid email address.',
+    type: 'https://example.com/problems/invalid-input',
+    extensions: ['errors' => [['pointer' => '#/email']]],
+);
+```
+
+`type` defaults to `about:blank`; the default title is the HTTP status phrase when known. `detail` and `instance` are optional, and extensions cannot override standard members. Supply URI references for `type` and `instance`, and only include details safe for the client.
+
+### Global PHP Error Handler
+
+The separate SAPI-level handler keeps its existing renderers and fallback behavior.
+
+```php
+use MonkeysLegion\Http\Error\ErrorHandler;
 use MonkeysLegion\Http\Error\Renderer\JsonErrorRenderer;
 
 $handler = new ErrorHandler(debug: false);
