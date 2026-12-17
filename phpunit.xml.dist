@@ -21,5 +21,9 @@
         <include>
             <directory suffix=".php">src</directory>
         </include>
+        <!-- MonkeysLegion view markup is compiled by the template engine, not executed as PHP. -->
+        <exclude>
+            <directory suffix=".ml.php">src/Error/views</directory>
+        </exclude>
     </source>
 </phpunit>
