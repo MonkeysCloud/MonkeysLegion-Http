@@ -11,10 +11,16 @@ require \dirname(__DIR__, 3) . '/vendor/autoload.php';
 use MonkeysLegion\Http\Cookie\Cookie;
 use MonkeysLegion\Http\Cookie\CookieJar;
 use MonkeysLegion\Http\Emitter\SapiEmitter;
+use MonkeysLegion\Http\Error\ErrorHandler;
 use MonkeysLegion\Http\Message\Response;
 
 $requestUri = \is_string($_SERVER['REQUEST_URI'] ?? null) ? $_SERVER['REQUEST_URI'] : '/';
 $path = (string) \parse_url($requestUri, \PHP_URL_PATH);
+
+if ($path === '/global-error') {
+    new ErrorHandler()->handleException(new \RuntimeException('private exception detail'));
+    return;
+}
 
 $response = match ($path) {
     '/json' => Response::json(['ok' => true]),

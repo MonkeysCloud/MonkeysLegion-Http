@@ -25,6 +25,7 @@ use MonkeysLegion\Http\Middleware\SecurityHeadersMiddleware;
 use MonkeysLegion\Http\Middleware\TimingMiddleware;
 use MonkeysLegion\Http\Middleware\TrustedProxyMiddleware;
 use MonkeysLegion\Http\MiddlewareDispatcher;
+use MonkeysLegion\Http\Negotiation\ErrorNegotiation;
 use MonkeysLegion\Http\Security\TrustedHeader;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -1088,11 +1089,13 @@ final class HttpV2Test extends TestCase
     {
         $mw = new ErrorHandlerMiddleware(debug: false, logger: new NullLogger());
         $handler = new ThrowingHandler(new \RuntimeException('Something broke'));
+        $request = $this->makeRequest()->withHeader('Accept', 'application/json');
 
-        $response = $mw->process($this->makeRequest(), $handler);
+        $response = $mw->process($request, $handler);
 
         $this->assertSame(500, $response->getStatusCode());
         $this->assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
+        $this->assertSame('Accept', $response->getHeaderLine('Vary'));
         $this->assertSame('no-store', $response->getHeaderLine('Cache-Control'));
         $this->assertSame([
             'type' => 'about:blank',
@@ -1103,18 +1106,21 @@ final class HttpV2Test extends TestCase
     }
 
     #[Test]
-    public function error_handler_middleware_debug_mode(): void
+    public function error_handler_middleware_omits_api_diagnostics_even_in_debug_mode(): void
     {
         $mw = new ErrorHandlerMiddleware(debug: true, logger: new NullLogger());
-        $handler = new ThrowingHandler(new \RuntimeException("Debug error \xFF"));
+        $handler = new ThrowingHandler(new \RuntimeException('Secret debug error'));
+        $request = $this->makeRequest()->withHeader('Accept', 'application/problem+json');
 
-        $response = $mw->process($this->makeRequest(), $handler);
+        $response = $mw->process($request, $handler);
 
         $this->assertSame(500, $response->getStatusCode());
-        $body = $this->decodeJson((string) $response->getBody());
-        $this->assertSame("Debug error \u{FFFD}", $body['detail']);
-        $this->assertArrayHasKey('debug', $body);
-        $this->assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+        $this->assertSame([
+            'type' => 'about:blank',
+            'title' => 'Internal Server Error',
+            'status' => 500,
+            'detail' => 'An unexpected error occurred.',
+        ], $this->decodeJson((string) $response->getBody()));
     }
 
     #[Test]
@@ -1122,10 +1128,15 @@ final class HttpV2Test extends TestCase
     {
         $mw = new ErrorHandlerMiddleware(debug: false, logger: new NullLogger());
         $handler = new ThrowingHandler(new \RuntimeException('Not found', 404));
+        $request = $this->makeRequest('GET', '/v2/products')
+            ->withAttribute(ErrorNegotiation::API_REQUEST_ATTRIBUTE, true);
 
-        $response = $mw->process($this->makeRequest(), $handler);
+        $response = $mw->process($request, $handler);
+        $htmlPreference = $mw->process($request->withHeader('Accept', 'text/html'), $handler);
+        $this->assertSame('application/problem+json', $htmlPreference->getHeaderLine('Content-Type'));
 
         $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
         $this->assertSame([
             'type' => 'about:blank',
             'title' => 'Not Found',
@@ -1135,11 +1146,36 @@ final class HttpV2Test extends TestCase
     }
 
     #[Test]
+    public function error_handler_middleware_keeps_browser_errors_in_html(): void
+    {
+        $mw = new ErrorHandlerMiddleware(logger: new NullLogger());
+        $handler = new ThrowingHandler(new \RuntimeException('Private details', 503));
+        $request = $this->makeRequest('GET', '/api/unmarked')
+            ->withHeader('Content-Type', 'application/json');
+
+        foreach ([
+            $request,
+            $request->withHeader('Accept', 'text/html,application/json;q=0.5'),
+            $request->withAttribute(ErrorNegotiation::API_REQUEST_ATTRIBUTE, 'true'),
+        ] as $candidate) {
+            $response = $mw->process($candidate, $handler);
+
+            $this->assertSame(503, $response->getStatusCode());
+            $this->assertSame('text/html; charset=UTF-8', $response->getHeaderLine('Content-Type'));
+            $this->assertSame('Accept', $response->getHeaderLine('Vary'));
+            $this->assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+            $this->assertStringStartsWith('<!DOCTYPE html>', (string) $response->getBody());
+            $this->assertStringNotContainsString('Private details', (string) $response->getBody());
+            $this->assertStringNotContainsString('RuntimeException', (string) $response->getBody());
+        }
+    }
+
+    #[Test]
     public function error_handler_middleware_preserves_explicit_html_renderer(): void
     {
         $mw = new ErrorHandlerMiddleware(renderer: new BasicHtmlErrorRenderer(), logger: new NullLogger());
         $handler = new ThrowingHandler(new \RuntimeException('Failure', 503));
-        $request = $this->makeRequest()->withHeader('Accept', 'text/html');
+        $request = $this->makeRequest()->withHeader('Accept', 'application/json');
 
         $response = $mw->process($request, $handler);
 
@@ -1150,13 +1186,29 @@ final class HttpV2Test extends TestCase
     }
 
     #[Test]
-    public function error_handler_middleware_passes_through_on_success(): void
+    public function error_handler_middleware_preserves_html_debug_output(): void
     {
-        $mw = new ErrorHandlerMiddleware(debug: false);
+        $mw = new ErrorHandlerMiddleware(debug: true, logger: new NullLogger());
+        $handler = new ThrowingHandler(new \RuntimeException('<private debug message>'));
+        $request = $this->makeRequest()->withHeader('Accept', 'text/html');
 
-        $response = $mw->process($this->makeRequest(), new EchoHandler());
+        $response = $mw->process($request, $handler);
 
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('&lt;private debug message&gt;', (string) $response->getBody());
+        $this->assertStringNotContainsString('<private debug message>', (string) $response->getBody());
+    }
+
+    #[Test]
+    public function error_handler_middleware_leaves_downstream_responses_untouched(): void
+    {
+        $mw = new ErrorHandlerMiddleware();
+        $request = $this->makeRequest()->withHeader('Accept', 'application/json');
+
+        foreach ([Response::text('Success'), Response::text('Custom missing resource', 404)] as $response) {
+            $handler = $this->createStub(RequestHandlerInterface::class);
+            $handler->method('handle')->willReturn($response);
+            $this->assertSame($response, $mw->process($request, $handler));
+        }
     }
 
     #[Test]

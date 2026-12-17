@@ -255,7 +255,11 @@ $auth = new AuthMiddleware(
 
 ### HTTP Problem Details
 
-`ErrorHandlerMiddleware` turns downstream exceptions into [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) responses (`application/problem+json`). It keeps exception codes in the 400–599 range and uses 500 otherwise. Production responses omit exception details; debug mode includes them. An explicitly configured renderer, such as `BasicHtmlErrorRenderer`, still controls the body and content type. The middleware does not negotiate by `Accept`.
+`ErrorHandlerMiddleware` turns downstream exceptions into HTML or [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`). It keeps exception codes in the 400–599 range and uses 500 otherwise. An explicitly configured renderer still controls the body and content type.
+
+- A trusted request attribute (`ErrorNegotiation::API_REQUEST_ATTRIBUTE`, strictly `true`) selects problem details for API groups. Routing or framework integration must set it **before** the exception handler receives the request; it cannot see attributes added to a downstream PSR-7 request clone.
+- Other requests receive problem details when `Accept` prefers `application/problem+json` or `application/json`. Quality values are respected; explicit HTML wins ties, and missing, wildcard-only or unsupported preferences default to HTML. Neither the request URL nor its `Content-Type` marks a route as API.
+- Negotiated errors have `Vary: Accept` and `Cache-Control: no-store`. Problem details never include exception messages or diagnostics, even in debug mode. Debug HTML and explicitly configured renderers retain their existing debug behavior.
 
 Use `ProblemResponseFactory` to return a problem directly:
 
@@ -275,7 +279,7 @@ return new ProblemResponseFactory()->createResponse(
 
 ### Global PHP Error Handler
 
-The separate SAPI-level handler keeps its existing renderers and fallback behavior.
+With no explicit renderer, the separate SAPI-level handler negotiates HTML or problem details from the HTTP `Accept` header and retains status 500. It has no access to API-group attributes. CLI calls without an HTTP `Accept` header keep the legacy JSON renderer. Explicit renderers and failure fallbacks remain supported.
 
 ```php
 use MonkeysLegion\Http\Error\ErrorHandler;

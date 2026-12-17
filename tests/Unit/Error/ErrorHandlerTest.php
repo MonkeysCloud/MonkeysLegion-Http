@@ -15,10 +15,43 @@ use PHPUnit\Framework\TestCase;
 final class ErrorHandlerTest extends TestCase
 {
     #[Test]
+    public function http_json_errors_omit_diagnostics_even_in_debug_mode(): void
+    {
+        $output = $this->runHandler(
+            '$_SERVER[\'HTTP_ACCEPT\'] = \'application/json\';'
+            . '$h = new \MonkeysLegion\Http\Error\ErrorHandler(debug: true);'
+            . '$h->handleException(new \RuntimeException(\'secret-detail\'));',
+        );
+
+        self::assertSame([
+            'type' => 'about:blank',
+            'title' => 'Internal Server Error',
+            'status' => 500,
+            'detail' => 'An unexpected error occurred.',
+        ], $this->decodeJson($output));
+    }
+
+    #[Test]
+    public function browser_errors_render_safe_html(): void
+    {
+        $output = $this->runHandler(
+            '$_SERVER[\'HTTP_ACCEPT\'] = \'application/json;q=0,text/html\';'
+            . '$h = new \MonkeysLegion\Http\Error\ErrorHandler();'
+            . '$h->handleException(new \RuntimeException(\'secret-detail\'));',
+        );
+
+        self::assertStringStartsWith('<!DOCTYPE html>', $output);
+        self::assertStringContainsString('An internal server error occurred.', $output);
+        self::assertStringNotContainsString('secret-detail', $output);
+        self::assertStringNotContainsString('RuntimeException', $output);
+    }
+
+    #[Test]
     public function debug_mode_outputs_exception_details(): void
     {
         $output = $this->runHandler(
-            '$h = new \MonkeysLegion\Http\Error\ErrorHandler(debug: true);'
+            '$_SERVER[\'HTTP_ACCEPT\'] = \'text/html\';'
+            . '$h = new \MonkeysLegion\Http\Error\ErrorHandler(debug: true);'
             . '$h->useRenderer(new \MonkeysLegion\Http\Error\Renderer\JsonErrorRenderer());'
             . '$h->handleException(new \RuntimeException(\'boom\'));',
         );

@@ -168,12 +168,38 @@ final class EmitterFeatureTest extends TestCase
         $this->assertSame(\str_repeat('x', 100_000), $body);
     }
 
+    #[Test]
+    public function global_handler_emits_negotiated_content_type_and_status(): void
+    {
+        [$status, $headers, $body] = $this->get('/global-error', 'application/json');
+        self::assertSame('HTTP/1.1 500 Internal Server Error', $status);
+        self::assertSame('application/problem+json', $headers['content-type'] ?? null);
+        self::assertSame('Accept', $headers['vary'] ?? null);
+        self::assertStringContainsString('no-store', $headers['cache-control'] ?? '');
+        self::assertSame([
+            'type' => 'about:blank',
+            'title' => 'Internal Server Error',
+            'status' => 500,
+            'detail' => 'An unexpected error occurred.',
+        ], \json_decode($body, true, flags: \JSON_THROW_ON_ERROR));
+
+        [$status, $headers, $body] = $this->get('/global-error');
+        self::assertSame('HTTP/1.1 500 Internal Server Error', $status);
+        self::assertSame('text/html; charset=UTF-8', $headers['content-type'] ?? null);
+        self::assertStringStartsWith('<!DOCTYPE html>', $body);
+        self::assertStringNotContainsString('private exception detail', $body);
+    }
+
     /**
      * @return array{string, array<string, string>, string, array<string, list<string>>}
      */
-    private function get(string $path): array
+    private function get(string $path, ?string $accept = null): array
     {
-        $context = \stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 5]]);
+        $options = ['ignore_errors' => true, 'timeout' => 5];
+        if ($accept !== null) {
+            $options['header'] = ['Accept: ' . $accept];
+        }
+        $context = \stream_context_create(['http' => $options]);
         $body = @\file_get_contents('http://127.0.0.1:' . $this->port . $path, false, $context);
         if ($body === false) {
             throw new \RuntimeException('HTTP request failed.');

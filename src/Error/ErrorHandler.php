@@ -8,6 +8,8 @@ use ErrorException;
 use MonkeysLegion\Core\Error\Renderer\ErrorRendererInterface;
 use MonkeysLegion\Http\Error\Renderer\BasicHtmlErrorRenderer;
 use MonkeysLegion\Http\Error\Renderer\JsonErrorRenderer;
+use MonkeysLegion\Http\Factory\ProblemResponseFactory;
+use MonkeysLegion\Http\Negotiation\ErrorNegotiation;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Throwable;
@@ -31,7 +33,7 @@ use Throwable;
  */
 final class ErrorHandler
 {
-    private ErrorRendererInterface $renderer;
+    private ?ErrorRendererInterface $renderer = null;
     private ?LoggerInterface $logger = null;
 
     /** @var array<string, float> Track exception handling to prevent infinite loops. */
@@ -46,8 +48,6 @@ final class ErrorHandler
     public function __construct(
         private readonly bool $debug = false,
     ) {
-        $this->renderer = new JsonErrorRenderer();
-
         if (self::$reservedMemory === null) {
             self::$reservedMemory = \str_repeat('x', self::RESERVED_MEMORY_SIZE);
         }
@@ -156,26 +156,40 @@ final class ErrorHandler
     {
         $this->cleanOutputBuffers();
         $this->logException($exception);
-        $this->sendErrorHeaders();
+        $accept = $this->getHttpAccept();
+        if ($this->renderer === null && $accept !== null && ErrorNegotiation::prefersProblemJson($accept)) {
+            // PHP-level errors retain the global handler's existing HTTP 500 status.
+            $problem = new ProblemResponseFactory()->createResponse(
+                status: 500,
+                detail: 'An unexpected error occurred.',
+            );
+            $this->sendErrorHeaders($problem->getHeaderLine('Content-Type'), varyAccept: true);
+            echo (string) $problem->getBody();
+        } else {
+            $renderer = $this->renderer ?? ($accept === null ? new JsonErrorRenderer() : new BasicHtmlErrorRenderer());
+            $this->renderException($exception, $renderer, varyAccept: $this->renderer === null && $accept !== null);
+        }
 
+        if (\PHP_SAPI !== 'cli' && !$this->debug) {
+            exit(1);
+        }
+    }
+
+    private function renderException(Throwable $exception, ErrorRendererInterface $renderer, bool $varyAccept): void
+    {
         try {
-            $output = $this->renderer->render($exception, $this->debug);
+            $contentType = $renderer->getContentType();
+            $output = $renderer->render($exception, $this->debug);
+            $this->sendErrorHeaders($contentType . '; charset=UTF-8', $varyAccept);
             echo $output;
         } catch (Throwable $renderException) {
             try {
-                [$fallbackContentType, $fallbackOutput] = $this->renderWithFallbackRenderer($exception, $renderException);
-
-                if (!\headers_sent()) {
-                    \header("Content-Type: {$fallbackContentType}; charset=UTF-8", true);
-                }
-
+                [$fallbackContentType, $fallbackOutput] = $this->renderWithFallbackRenderer($exception, $renderException, $contentType ?? '');
+                $this->sendErrorHeaders($fallbackContentType . '; charset=UTF-8', $varyAccept);
                 echo $fallbackOutput;
             } catch (Throwable) {
                 $this->emergencyResponse('Error rendering failed', $exception, $renderException);
             }
-        }
-        if (\PHP_SAPI !== 'cli' && !$this->debug) {
-            exit(1);
         }
     }
 
@@ -199,9 +213,13 @@ final class ErrorHandler
     /**
      * @return array{0: string, 1: string}
      */
-    private function renderWithFallbackRenderer(Throwable $exception, Throwable $renderException): array
+    private function renderWithFallbackRenderer(Throwable $exception, Throwable $renderException, string $preferred): array
     {
-        $preferred = $this->resolvePreferredContentType();
+        if ($preferred === '') {
+            $accept = $this->getHttpAccept() ?? '';
+            $preferred = \str_contains($accept, 'application/json') ? 'application/json'
+                : (\str_contains($accept, 'text/plain') ? 'text/plain' : 'text/html');
+        }
 
         if ($preferred === 'application/json') {
             return ['application/json', $this->renderFallbackJson($exception, $renderException)];
@@ -214,28 +232,14 @@ final class ErrorHandler
         return ['text/html', $this->renderFallbackHtml($exception, $renderException)];
     }
 
-    private function resolvePreferredContentType(): string
+    private function getHttpAccept(): ?string
     {
-        try {
-            $contentType = $this->renderer->getContentType();
-        } catch (Throwable) {
-            $contentType = '';
+        $accept = $_SERVER['HTTP_ACCEPT'] ?? null;
+        if (\is_string($accept)) {
+            return $accept;
         }
 
-        if ($contentType !== '') {
-            return $contentType;
-        }
-
-        $acceptValue = $_SERVER['HTTP_ACCEPT'] ?? '';
-        $accept      = \is_scalar($acceptValue) ? (string) $acceptValue : '';
-        if (\str_contains($accept, 'application/json')) {
-            return 'application/json';
-        }
-        if (\str_contains($accept, 'text/plain')) {
-            return 'text/plain';
-        }
-
-        return 'text/html';
+        return \PHP_SAPI === 'cli' ? null : '';
     }
 
     private function renderFallbackHtml(Throwable $exception, Throwable $renderException): string
@@ -323,9 +327,9 @@ final class ErrorHandler
         }
 
         echo "Internal Server Error\n";
-        echo "Reason: {$reason}\n\n";
 
-        if ($this->debug) {
+        if ($this->debug && ($this->renderer !== null || !ErrorNegotiation::prefersProblemJson($this->getHttpAccept() ?? ''))) {
+            echo "Reason: {$reason}\n\n";
             echo "Exception: {$exception->getMessage()}\n";
             echo "File: {$exception->getFile()}:{$exception->getLine()}\n\n";
 
@@ -351,7 +355,7 @@ final class ErrorHandler
         }
     }
 
-    private function sendErrorHeaders(): void
+    private function sendErrorHeaders(string $contentType, bool $varyAccept): void
     {
         if (\headers_sent()) {
             return;
@@ -359,7 +363,10 @@ final class ErrorHandler
 
         try {
             \http_response_code(500);
-            \header(\sprintf('Content-Type: %s; charset=UTF-8', $this->renderer->getContentType()));
+            \header('Content-Type: ' . $contentType);
+            if ($varyAccept) {
+                \header('Vary: Accept', false);
+            }
             \header('Cache-Control: no-cache, no-store, must-revalidate');
             \header('Pragma: no-cache');
             \header('Expires: 0');
