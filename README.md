@@ -17,7 +17,7 @@
 - **📦 PSR-7 messages** — immutable `ServerRequest`, `Response`, `JsonResponse`, `Stream`, `Uri` (zero external message dependency)
 - **🧩 PSR-15 middleware** — 14 production-ready middleware components
 - **🏭 PSR-17 factory** — `HttpFactory` for every message type
-- **🚀 O(1) dispatcher** — cursor-based `MiddlewareDispatcher`, no `array_shift` overhead
+- **🚀 Reusable dispatcher** — `MiddlewareDispatcher` builds the middleware chain once, with no per-request cursor
 - **🔌 Pipeable pipeline** — Express-style `CoreRequestHandler` with `pipe()` and `lock()`
 - **🌐 Full CORS** — wildcard `*`, subdomain patterns (`https://*.example.com`), credentials, preflight caching
 - **🛡️ Security headers** — strict / relaxed / api presets (CSP, HSTS, frame-ancestors, …)
@@ -89,6 +89,10 @@ $dispatcher = new MiddlewareDispatcher(
 
 $response = $dispatcher->handle($request);
 ```
+
+The same dispatcher can handle multiple requests. Each starts at the first middleware,
+even after a short circuit or exception. Middleware and handler instances are shared,
+so they should not retain request-specific state between calls.
 
 ---
 
