@@ -12,10 +12,11 @@ use Psr\Http\Server\RequestHandlerInterface;
 /**
  * MonkeysLegion Framework — HTTP Package
  *
- * Lightweight middleware dispatcher using an indexed cursor.
+ * Builds a reusable middleware pipeline once, with no per-request cursor.
  *
- * Instead of array_shift (O(n) re-index on each call), uses a cursor
- * index for O(1) dispatch. The dispatcher instance is single-use.
+ * Each call starts at the first middleware, even if a previous request
+ * short-circuited or threw. Middleware and handlers are shared across calls
+ * and must manage any state of their own.
  *
  * @copyright 2026 MonkeysCloud Team
  * @license   MIT

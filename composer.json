@@ -45,6 +45,7 @@
     "phpstan/phpstan": "^2.4",
     "phpunit/phpunit": "^11.0",
     "monkeyscloud/monkeyslegion-router": "^2.2",
+    "monkeyscloud/monkeyslegion-testing": "^1.1",
     "predis/predis": "^3.8.1",
     "psr/log": "^3.0"
   },

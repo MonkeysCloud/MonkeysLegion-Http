@@ -13,6 +13,12 @@ The project has two test suites:
 
 Feature tests are skipped by default — they run only when `RUN_INTEGRATION_TESTS=1` is set.
 
+The worker-isolation unit test uses MonkeysLegion Testing's `WorkerTestCase` to
+compare a probe request on a fresh `MiddlewareDispatcher` with the same probe
+on a reused dispatcher after a successful request, an auth short circuit, or a
+downstream exception handled by the outer error middleware. It does not start a
+production worker or require Redis.
+
 ## Quick Test Commands
 
 ### Run All Tests (Unit only, integration skipped)
